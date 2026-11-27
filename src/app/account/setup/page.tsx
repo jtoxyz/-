@@ -50,12 +50,10 @@ export default function AccountSetupPage() {
       }
 
       const accountEmail = String(session.user.email || '').trim().toLowerCase();
+      // 大学のアカウントの形でなくても、ここではログアウトさせない。
+      // アプリの審査用のアカウントは DB（app_review_accounts）で通すので、登録できるかは create_my_profile の結果に従う
+      // （通らないアカウントは「大阪産業大学のGoogleアカウントを確認できません。」と出る）。
       const accountStudentNumber = studentNumberFromEmail(accountEmail);
-      if (!accountStudentNumber) {
-        await supabase.auth.signOut({ scope: 'local' });
-        router.replace('/login?reason=university-account');
-        return;
-      }
 
       const { data: existing } = await supabase
         .from('user_profiles')
@@ -127,6 +125,12 @@ export default function AccountSetupPage() {
     finish();
   };
 
+  // 大学のアカウント以外で登録しようとしたときなどに、選び直せるようにする
+  const handleSwitchAccount = async () => {
+    await supabase.auth.signOut({ scope: 'local' });
+    router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
+  };
+
   if (loading) {
     return <div style={{ textAlign: 'center', padding: 64 }}><div className="loading-spinner" /></div>;
   }
@@ -155,10 +159,12 @@ export default function AccountSetupPage() {
           <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>大学メール</div>
           <div style={{ marginTop: 4, fontWeight: 700, wordBreak: 'break-all' }}>{email}</div>
         </div>
-        <div className="glass-card" style={{ padding: 14 }}>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>学籍番号</div>
-          <div style={{ marginTop: 4, fontWeight: 700 }}>{studentNumber}</div>
-        </div>
+        {studentNumber && (
+          <div className="glass-card" style={{ padding: 14 }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>学籍番号</div>
+            <div style={{ marginTop: 4, fontWeight: 700 }}>{studentNumber}</div>
+          </div>
+        )}
         {mode === 'confirm' && (
           <div className="glass-card" style={{ padding: 14 }}>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>氏名</div>
@@ -168,6 +174,11 @@ export default function AccountSetupPage() {
       </div>
 
       {error && <div className="error-banner" style={{ marginBottom: 18 }}>{error}</div>}
+      {error && (
+        <button type="button" className="btn btn-secondary" onClick={handleSwitchAccount} disabled={saving} style={{ width: '100%', marginBottom: 18 }}>
+          別のアカウントでログインする（ログアウト）
+        </button>
+      )}
 
       {mode === 'confirm' ? (
         <div>

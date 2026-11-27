@@ -23,6 +23,8 @@ async function link(session: Session | null) {
 export default function AppDeviceLinker() {
   useEffect(() => {
     if (!isNativeApp()) return;
+    // ログアウトのリレー（/app-logout）では、外している最中の端末を結びつけ直さない
+    if (window.location.pathname.startsWith('/app-logout')) return;
     void supabase.auth.getSession().then(({ data }) => link(data.session));
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_IN') void link(session);

@@ -39,8 +39,24 @@ export default function StudentLoginPage() {
     setError(null);
     setLoading(true);
 
-    // スマホアプリの中では、Googleがアプリの中の画面でのログインを禁止しているので、スマホのブラウザでログインして戻ってくる。
+    // スマホアプリの中で、アプリのGoogleログインが使えるとき：アプリが1回ログインして、がっけんぽ.jp・予約・議事録の3つに入る
+    // （予約サイトの分は /app-login。終わったらこのページの戻り先 nextPath に戻ってくる）
+    const shell = isNativeApp() ? window.GakkenpoApp : undefined;
+    if (shell?.supportsNativeLogin()) {
+      try {
+        await shell.login(new URL(nextPath, window.location.origin).href);
+      } catch {
+        setError('Googleログインを開始できませんでした。');
+      }
+      // ログインの画面を閉じたときなどは、このページに残るので、ボタンを押せる状態に戻す
+      setLoading(false);
+      return;
+    }
+
+    // アプリのGoogleログインがまだ使えないアプリ（準備中・古い版）では、今までどおりスマホのブラウザでログインして戻ってくる。
+    // Googleがアプリの中の画面でのログインを禁止しているため。
     // （ログインのアドレスはアプリが自動でブラウザで開く。戻り先は /auth/app-return → アプリ → /auth/app-callback）
+    // このブラウザに出る遠回りは、アプリのログインが全員に行き渡ったら消す（後の作業）
     if (isNativeApp()) {
       const returnUrl = new URL('/auth/app-return', window.location.origin);
       returnUrl.searchParams.set('next', nextPath);

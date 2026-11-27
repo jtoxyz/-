@@ -116,14 +116,16 @@ export default function PaymentQrRedeemPage() {
         return;
       }
 
-      if (!isStudentEmail(session.user.email)) {
+      // 大学のアカウントかどうかは DB（redeem_payment_qr）が決める（アプリの審査用のアカウントも通すため）。
+      // DB に断られたときだけ、大学のアカウントの形でなければ、ログアウトしてログインし直してもらう（今までと同じ動き）
+      const { data, error } = await supabase.rpc('redeem_payment_qr', { p_token: token, p_claim_key: claimKey });
+      if (!mounted) return;
+
+      if (error && !isStudentEmail(session.user.email)) {
         await supabase.auth.signOut({ scope: 'local' });
         if (mounted) await startLogin();
         return;
       }
-
-      const { data, error } = await supabase.rpc('redeem_payment_qr', { p_token: token, p_claim_key: claimKey });
-      if (!mounted) return;
 
       if (error) {
         fail(error.message || '支払い確認に失敗しました。');

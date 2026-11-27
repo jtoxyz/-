@@ -5,7 +5,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import type { Session } from '@supabase/supabase-js';
 import { Ban, TriangleAlert } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { isStudentEmail } from '@/lib/config';
 import { type AccessStatus, fetchMyAccessStatus } from '@/lib/accessStatus';
 import { AccessStatusContext } from '@/components/AccessStatusContext';
 
@@ -14,6 +13,9 @@ function isExcludedPath(pathname: string): boolean {
     pathname === '/login' ||
     // アプリのGoogleログインの戻り先（ログインの途中なので確認しない。src/app/auth/）
     pathname.startsWith('/auth/') ||
+    // アプリの1回のログイン・ログアウトのリレーの途中（src/app/app-login・app-logout）
+    pathname === '/app-login' ||
+    pathname === '/app-logout' ||
     pathname === '/account/setup' ||
     pathname.startsWith('/admin') ||
     pathname.startsWith('/qr-maker') ||
@@ -77,16 +79,9 @@ export default function StudentAuthGate({ children }: { children: React.ReactNod
         return;
       }
 
-      if (!isStudentEmail(session.user.email)) {
-        // 管理者のログインは別のクライアント（adminSupabase）にあるので、ここでログアウトしても管理画面はそのまま
-        verifiedUserId = null;
-        cachedAccess = null;
-        await supabase.auth.signOut({ scope: 'local' });
-        if (!active) return;
-        setState('checking');
-        router.replace(loginPath(pathname, 'university-account'));
-        return;
-      }
+      // 大学のアカウントかどうかは、ここではメールの形で決めない（DB が決める）。
+      // 初回アカウント登録（create_my_profile）は、大学のアカウントか、アプリの審査用のアカウント（app_review_accounts）だけを通す。
+      // 登録が済んでいる人（user_profiles がある人）は、DB で確かめ済み。まだの人は /account/setup で DB の結果を見せる。
 
       // ブラックリストの人は、どのページを開いても中に入れない
       const applyAccess = (status: AccessStatus | null) => {

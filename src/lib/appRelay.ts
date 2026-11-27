@@ -1,0 +1,157 @@
+// スマホアプリ(がっけんぽアプリ)の「ログインのリレー」で、予約サイトの分を済ませる手順(画面は持たない)。
+//
+// アプリの中では、Google のログインを1回するだけで、がっけんぽ.jp・予約・議事録の3つに入れる。
+// がっけんぽ.jp が、ログインの証明(Google の ID トークン)をアドレスの「#」のあとに入れて、
+// 予約の /app-login → 議事録の /app-login.html の順に渡していく。ログアウトも同じ順に /app-logout を通る。
+//
+// 「#」の読み方・戻り先の確かめ方・合言葉の確かめ方は、がっけんぽ.jp の app-shell-relay.js(window.GakkenpoRelay)を使う。
+// ここで同じものを作り直さない(3つのサイトで決まりがずれないように)。
+// 次のページへ進むのも、がっけんぽ.jp の app-shell.js(window.GakkenpoApp)の relayNext / relayFail に任せる。
+//
+// ページ(src/app/app-login・src/app/app-logout)は、本物の部品をここに渡すだけ。テストは偽物を渡す(appRelay.test.ts)。
+
+/** 「#」のあとを読んだ結果(app-shell-relay.js の parseRelayHash。next は がっけんぽ.jp の中のアドレスだけ。違えばホーム) */
+export type RelayState = {
+  token: string | null;
+  nonce: string | null;
+  next: string;
+  rest: string[];
+};
+
+/** window.GakkenpoRelay(がっけんぽ.jp の app-shell-relay.js)のうち、予約サイトが使うもの */
+export type RelayApi = {
+  parseRelayHash(hash: string): RelayState;
+  /** 「#」の合言葉と、この端末の Cookie の合言葉が同じか */
+  checkRelayNonce(hashNonce: string | null, cookieString: string): boolean;
+  clearRelayNonceCookie?(): string;
+};
+
+/** window.GakkenpoApp(がっけんぽ.jp の app-shell.js。アプリの中でだけある)のうち、リレーのページが使うもの */
+export type RelayAppApi = {
+  relayNext(): void;
+  relayFail(): void;
+};
+
+/** window.GakkenpoApp の全体 */
+export type GakkenpoAppApi = RelayAppApi & {
+  /** app-shell-relay.js を読み終えたら(読めなくても)解決する */
+  ready: Promise<void> | null;
+  /** アプリの中の Google ログインが使えるか。false なら今までのログインを使う */
+  supportsNativeLogin(): boolean;
+  /** 大学の Google アカウントでログインして、3つのサイトに入る。終わったら returnUrl に戻る */
+  login(returnUrl: string): Promise<void>;
+  /** アプリ・がっけんぽ.jp・予約・議事録の全部から抜ける。終わったら returnUrl に戻る */
+  logout(returnUrl: string): Promise<void>;
+  freshIdToken(): Promise<{ firebase: string } | null>;
+};
+
+/**
+ * app-shell.js は、ページの部品より後に読み込まれることがある。window.GakkenpoApp ができるまで少し待つ。
+ * 待っても無ければ null(アプリの外で開いた・がっけんぽ.jp に届かない)
+ */
+export async function waitForValue<T>(get: () => T | null | undefined, timeoutMs = 8000, intervalMs = 50): Promise<T | null> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = get();
+    if (value) return value;
+    if (Date.now() >= deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}
+
+export type AppLoginResult ='ok' | 'nonce-mismatch' | 'no-token' | 'error';
+
+export type AppLoginDeps = {
+  /** window.GakkenpoRelay。読み込めなかったときは null */
+  relay: RelayApi | null;
+  app: RelayAppApi;
+  /** location.hash */
+  hash: string;
+  /** document.cookie */
+  cookie: string;
+  /** 予約サイトの学生用クライアントで、Google の ID トークンを使ってログインする */
+  signInWithIdToken(token: string): Promise<{ error: unknown }>;
+  /** location.replace */
+  replace(url: string): void;
+  /** ログインを待つ長さ(ミリ秒)。通信が切れているときに、画面が止まったままにならないように */
+  timeoutMs?: number;
+};
+
+const LOGIN_TIMEOUT_MS = 15000;
+const LOGOUT_STEP_TIMEOUT_MS = 4000;
+const TIMED_OUT = Symbol('timeout');
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * /app-login でする手順。
+ *   1. 「#」からトークン・合言葉・戻り先を読む
+ *   2. トークンがない → ログインせずに戻り先へ
+ *   3. 合言葉が合わない(他人が作ったリンクかもしれない)→ ログインせずに戻り先へ。
+ *      relayFail は呼ばない(呼ぶと、今ログインしている本人まで がっけんぽ.jp から抜けてしまう)
+ *   4. ログインする。できたら次のサイトへ(relayNext)、できなければ relayFail
+ * 合言葉は必ずログインより前に確かめる(知らないうちに別の人としてログインさせられるのを防ぐ)。
+ */
+export async function runAppLogin(deps: AppLoginDeps): Promise<AppLoginResult> {
+  const { relay, app } = deps;
+  if (!relay) {
+    app.relayFail();
+    return 'error';
+  }
+
+  const state = relay.parseRelayHash(deps.hash);
+  if (!state.token) {
+    deps.replace(state.next);
+    return 'no-token';
+  }
+  if (!relay.checkRelayNonce(state.nonce, deps.cookie)) {
+    deps.replace(state.next);
+    return 'nonce-mismatch';
+  }
+
+  try {
+    const result = await withTimeout(deps.signInWithIdToken(state.token), deps.timeoutMs ?? LOGIN_TIMEOUT_MS);
+    if (result === TIMED_OUT || result.error) {
+      app.relayFail();
+      return 'error';
+    }
+  } catch {
+    app.relayFail();
+    return 'error';
+  }
+
+  app.relayNext();
+  return 'ok';
+}
+
+export type AppLogoutDeps = {
+  app: RelayAppApi;
+  /** この端末の通知を、ログインしている人から外す(ログアウトより前に呼ぶ。外すにはログインが要る) */
+  unlinkDevice(): Promise<unknown>;
+  /** 抜けるクライアント(学生用・管理用) */
+  signOuts: Array<() => Promise<unknown>>;
+  /** 1つの手順を待つ長さ(ミリ秒) */
+  timeoutMs?: number;
+};
+
+/**
+ * /app-logout でする手順。
+ *   1. この端末の通知を外す(同じスマホで次にログインした人に、前の人の予約の通知が届かないように)
+ *   2. 学生用・管理用のクライアントの両方から抜ける
+ *   3. 次のサイトへ(relayNext)。どこかで失敗しても、残りのサイトからは抜けられるように必ず進む
+ */
+export async function runAppLogout(deps: AppLogoutDeps): Promise<void> {
+  const ms = deps.timeoutMs ?? LOGOUT_STEP_TIMEOUT_MS;
+  const attempt = (run: () => Promise<unknown>) =>
+    withTimeout(Promise.resolve().then(run), ms).catch(() => undefined);
+
+  await attempt(deps.unlinkDevice);
+  await Promise.all(deps.signOuts.map(attempt));
+  deps.app.relayNext();
+}
