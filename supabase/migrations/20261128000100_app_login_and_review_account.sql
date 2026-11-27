@@ -2,7 +2,10 @@
 --
 -- 1. app_review_accounts … アプリストアの審査で使う Gmail のアカウント(大学のアカウントではない)。
 --    ここにあるメール(小文字で比べる)で、Google がメールを確認済み(email_verified)なら、大学のアカウントと同じように通す。
---    学籍番号は表の student_number(例 99Z999。今の学籍番号と重ならない形。学科コード Z は使われていない)。
+--    学籍番号は表の student_number。審査用に取っておいた形「99Z + 数字3桁」(例 99Z999)だけを入れられる
+--    (学科コード Z は使われておらず、入学年度 99 もないので、本物の学生の学籍番号と重ならない)。
+--    本物の学生の番号を入れられると、その学生の予約が審査用のアカウントに結びつき、
+--    その番号が学科コード・入学年度の確認を通ってしまうので、表の check と各関数の両方で断る。
 --    コードにメールを直書きしない。行の追加・削除は、管理者が SQL で行う(画面からは読めない・書けない)。
 --    管理者・委員会の権限は付けない(admin_users・staff_members とは関係しない)。
 --
@@ -31,7 +34,8 @@ begin;
 -- 1. 審査用のアカウント ------------------------------------------------------
 create table if not exists public.app_review_accounts (
   email text primary key,
-  student_number text not null unique check (student_number ~ '^[0-9]{2}[A-Z][0-9]{3}$'),
+  -- 審査用に取っておいた形だけ(本物の学生の番号は入れられない)
+  student_number text not null unique check (student_number ~ '^99Z[0-9]{3}$'),
   created_at timestamptz default now()
 );
 comment on table public.app_review_accounts is 'アプリの審査用のアカウント(大学のアカウントの例外)。メールは小文字で比べる。画面からは読めない(関数の中から security definer で読む)';
@@ -51,6 +55,7 @@ as $$
     from auth.users u
     join public.app_review_accounts ra on lower(btrim(ra.email)) = lower(u.email)
    where u.id = p_uid
+     and ra.student_number ~ '^99Z[0-9]{3}$'
      and u.email_confirmed_at is not null
      and exists (
        select 1 from auth.identities i
@@ -240,7 +245,8 @@ $$;
 REVOKE ALL ON FUNCTION public.enforce_verified_university_identity() FROM PUBLIC, anon, authenticated;
 
 -- 2-3. 学籍番号の形の確認(トリガー) -----------------------------------------
--- 審査用の学籍番号(例 99Z999)は、学科コード・入学年度の確認を通さない(今の学籍番号と重ならない形にしてあるため)。
+-- 審査用の学籍番号(99Z + 数字3桁。例 99Z999)で表にあるものだけは、学科コード・入学年度の確認を通さない
+-- (本物の学生の番号と重ならない形に限ってある。表の check と、下の形の確認の両方で守る)。
 -- 審査用の表は画面から読めないので、この関数は security definer にした(トリガーからだけ動く。直接は呼べない)。
 create or replace function public.validate_reservation_student_number()
 returns trigger
@@ -262,7 +268,8 @@ begin
     raise exception '学籍番号は数字2桁＋英字1文字＋数字3桁で入力してください。';
   end if;
 
-  if exists (select 1 from public.app_review_accounts ra where ra.student_number = v_number) then
+  if v_number ~ '^99Z[0-9]{3}$'
+     and exists (select 1 from public.app_review_accounts ra where ra.student_number = v_number) then
     new.student_number := v_number;
     return new;
   end if;

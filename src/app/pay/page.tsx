@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { CircleCheckBig, CircleX } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { STUDENT_EMAIL_DOMAIN, isStudentEmail } from '@/lib/config';
+import { STUDENT_EMAIL_DOMAIN } from '@/lib/config';
+import { isUniversityAccountRefusal } from '@/lib/paymentRedeemError';
 
 const CLAIM_KEY_PREFIX = 'payment-claim-key:';
 
@@ -117,11 +118,12 @@ export default function PaymentQrRedeemPage() {
       }
 
       // 大学のアカウントかどうかは DB（redeem_payment_qr）が決める（アプリの審査用のアカウントも通すため）。
-      // DB に断られたときだけ、大学のアカウントの形でなければ、ログアウトしてログインし直してもらう（今までと同じ動き）
+      // DB が「大学のアカウントではない」と断ったときだけ、ログアウトしてログインし直してもらう（今までと同じ動き）。
+      // ほかの理由（支払い待ちの予約がない・QRの期限切れなど）では、ログアウトさせずにその理由を見せる
       const { data, error } = await supabase.rpc('redeem_payment_qr', { p_token: token, p_claim_key: claimKey });
       if (!mounted) return;
 
-      if (error && !isStudentEmail(session.user.email)) {
+      if (isUniversityAccountRefusal(error)) {
         await supabase.auth.signOut({ scope: 'local' });
         if (mounted) await startLogin();
         return;
