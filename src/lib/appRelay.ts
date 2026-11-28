@@ -187,6 +187,8 @@ export type AppDeleteAccountDeps = {
   cookie: string;
   /** 予約サイトにログインしているか */
   hasSession(): Promise<boolean>;
+  /** ログインが切れていたときに、# の Google の ID トークンで入り直す(/app-login と同じ。学生用クライアント) */
+  signInWithIdToken(token: string): Promise<{ error: unknown }>;
   /** 自分のアカウントを消す(rpc('delete_my_account'))。もう一度呼んでも失敗しない */
   deleteAccount(): Promise<{ error: unknown }>;
   /** 抜けるクライアント(予約サイトのクライアントと、アプリのブラウザ遠回りのログイン用のクライアント) */
@@ -202,11 +204,13 @@ export type AppDeleteAccountDeps = {
  *      このページはアドレスを開くだけで消してしまうので、ログインのリレーと同じ合言葉で、本人の操作から来たことを確かめる。
  *      relayFail は、削除のリレーでは「成功とは言わずに、議事録から抜けて元のページに app_delete_error=1 で戻る」
  *      (がっけんぽ.jp の app-shell.js。アプリ・がっけんぽ.jp からは抜けさせない)
- *   3. 予約サイトにログインしていれば、自分のアカウントを消す(delete_my_account)。
+ *   3. 予約サイトのログインが切れていたら、# のトークン(がっけんぽ.jp の deleteAccount が選び直した Google の ID トークン)で入り直す。
+ *      トークンがない・入り直せない → 消せたとは言えないので relayFail(古い版のアプリなどで、予約のアカウントが残っているかもしれないため)
+ *   4. 自分のアカウントを消す(delete_my_account)。
  *      消せなかった(管理者・通信が切れた・返ってこない)→ relayFail。サインアウトもしない(もう一度やり直せるように)。
  *      サーバーでは1つの処理の中でまとめて消すので、半分だけ消えた状態にはならない。もう一度呼んでも失敗しない
- *   4. 予約サイトのクライアントから抜ける(失敗しても先へ)
- *   5. 次のサイトへ(relayNext)
+ *   5. 予約サイトのクライアントから抜ける(失敗しても先へ)
+ *   6. 次のサイトへ(relayNext)
  */
 export async function runAppDeleteAccount(deps: AppDeleteAccountDeps): Promise<AppDeleteAccountResult> {
   const { relay, app } = deps;
@@ -235,9 +239,14 @@ export async function runAppDeleteAccount(deps: AppDeleteAccountDeps): Promise<A
     return 'error';
   }
 
-  if (loggedIn) {
+  if (!loggedIn) {
+    const token = state.token;
+    if (!token) {
+      app.relayFail();
+      return 'not-logged-in';
+    }
     try {
-      const result = await withTimeout(Promise.resolve().then(deps.deleteAccount), ms);
+      const result = await withTimeout(Promise.resolve().then(() => deps.signInWithIdToken(token)), ms);
       if (result === TIMED_OUT || result.error) {
         app.relayFail();
         return 'error';
@@ -248,8 +257,19 @@ export async function runAppDeleteAccount(deps: AppDeleteAccountDeps): Promise<A
     }
   }
 
+  try {
+    const result = await withTimeout(Promise.resolve().then(deps.deleteAccount), ms);
+    if (result === TIMED_OUT || result.error) {
+      app.relayFail();
+      return 'error';
+    }
+  } catch {
+    app.relayFail();
+    return 'error';
+  }
+
   const stepMs = Math.min(ms, LOGOUT_STEP_TIMEOUT_MS);
   await Promise.all(deps.signOuts.map((run) => withTimeout(Promise.resolve().then(run), stepMs).catch(() => undefined)));
   app.relayNext();
-  return loggedIn ? 'deleted' : 'not-logged-in';
+  return 'deleted';
 }
