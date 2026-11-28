@@ -8,7 +8,9 @@
 // ここで同じものを作り直さない(3つのサイトで決まりがずれないように)。
 // 次のページへ進むのも、がっけんぽ.jp の app-shell.js(window.GakkenpoApp)の relayNext / relayFail に任せる。
 //
-// ページ(src/app/app-login・src/app/app-logout)は、本物の部品をここに渡すだけ。テストは偽物を渡す(appRelay.test.ts)。
+// アカウントの削除も同じリレーで、予約の /app-delete-account → 議事録 /app-logout.html の順に通る。
+//
+// ページ(src/app/app-login・src/app/app-logout・src/app/app-delete-account)は、本物の部品をここに渡すだけ。テストは偽物を渡す(appRelay.test.ts)。
 
 /** 「#」のあとを読んだ結果(app-shell-relay.js の parseRelayHash。next は がっけんぽ.jp の中のアドレスだけ。違えばホーム) */
 export type RelayState = {
@@ -42,6 +44,11 @@ export type GakkenpoAppApi = RelayAppApi & {
   login(returnUrl: string): Promise<void>;
   /** アプリ・がっけんぽ.jp・予約・議事録の全部から抜ける。終わったら returnUrl に戻る */
   logout(returnUrl: string): Promise<void>;
+  /**
+   * がっけんぽ.jp・予約・議事録(とアプリの Firebase)のアカウントをまとめて消す。終わったら returnUrl(かホーム)に戻る。
+   * 予約サイトの分は、削除のリレーの途中の /app-delete-account(runAppDeleteAccount)で消す。古い版の app-shell.js には無い
+   */
+  deleteAccount?(returnUrl: string): Promise<void>;
   freshIdToken(): Promise<{ firebase: string } | null>;
   /**
    * この画面のログインが切れていて、アプリはログインしたままなら、アプリのログインでつなぎ直す(appReconnect.ts)。
@@ -86,6 +93,7 @@ export type AppLoginDeps = {
 };
 
 const LOGIN_TIMEOUT_MS = 15000;
+const DELETE_TIMEOUT_MS = 15000;
 const LOGOUT_STEP_TIMEOUT_MS = 4000;
 const TIMED_OUT = Symbol('timeout');
 
@@ -162,4 +170,83 @@ export async function runAppLogout(deps: AppLogoutDeps): Promise<void> {
   await attempt(deps.unlinkDevice);
   await Promise.all(deps.signOuts.map(attempt));
   deps.app.relayNext();
+}
+
+export type AppDeleteAccountResult = 'deleted' | 'not-logged-in' | 'nonce-mismatch' | 'error';
+
+export type AppDeleteAccountDeps = {
+  /** window.GakkenpoRelay。読み込めなかったときは null */
+  relay: RelayApi | null;
+  app: RelayAppApi;
+  /** GakkenpoApp.ready(app-shell-relay.js を読み終えたら解決する) */
+  ready?: Promise<unknown> | null;
+  /** location.hash */
+  hash: string;
+  /** document.cookie */
+  cookie: string;
+  /** 予約サイトにログインしているか */
+  hasSession(): Promise<boolean>;
+  /** 自分のアカウントを消す(rpc('delete_my_account'))。もう一度呼んでも失敗しない */
+  deleteAccount(): Promise<{ error: unknown }>;
+  /** 抜けるクライアント(予約サイトのクライアントと、アプリのブラウザ遠回りのログイン用のクライアント) */
+  signOuts: Array<() => Promise<unknown>>;
+  /** location.replace */
+  replace(url: string): void;
+  /** 削除を待つ長さ(ミリ秒)。サインアウトは1つ4秒まで */
+  timeoutMs?: number;
+};
+
+/**
+ * /app-delete-account でする手順(アカウントの削除のリレーの途中。がっけんぽ.jp の分を消したあとに開かれる)。
+ *   1. GakkenpoApp.ready を待つ
+ *   2. 「#」の合言葉を確かめる。合わない(他人が作ったリンクを開いただけかもしれない)→ 何も消さずに戻り先へ。
+ *      このページはアドレスを開くだけで消してしまうので、ログインのリレーと同じ合言葉で、本人の操作から来たことを確かめる
+ *   3. 予約サイトにログインしていれば、自分のアカウントを消す(delete_my_account)。
+ *      消せなかった(管理者・通信が切れた・返ってこない)→ relayFail。サインアウトもしない(もう一度やり直せるように)。
+ *      サーバーでは1つの処理の中でまとめて消すので、半分だけ消えた状態にはならない。もう一度呼んでも失敗しない
+ *   4. 予約サイトのクライアントから抜ける(失敗しても先へ)
+ *   5. 次のサイトへ(relayNext)
+ */
+export async function runAppDeleteAccount(deps: AppDeleteAccountDeps): Promise<AppDeleteAccountResult> {
+  const { relay, app } = deps;
+  await Promise.resolve(deps.ready).catch(() => undefined);
+
+  if (!relay) {
+    app.relayFail();
+    return 'error';
+  }
+  const state = relay.parseRelayHash(deps.hash);
+  if (!relay.checkRelayNonce(state.nonce, deps.cookie)) {
+    deps.replace(state.next);
+    return 'nonce-mismatch';
+  }
+
+  const ms = deps.timeoutMs ?? DELETE_TIMEOUT_MS;
+  let loggedIn: boolean;
+  try {
+    const result = await withTimeout(Promise.resolve().then(deps.hasSession), ms);
+    if (result === TIMED_OUT) throw new Error('timeout');
+    loggedIn = result;
+  } catch {
+    app.relayFail();
+    return 'error';
+  }
+
+  if (loggedIn) {
+    try {
+      const result = await withTimeout(Promise.resolve().then(deps.deleteAccount), ms);
+      if (result === TIMED_OUT || result.error) {
+        app.relayFail();
+        return 'error';
+      }
+    } catch {
+      app.relayFail();
+      return 'error';
+    }
+  }
+
+  const stepMs = Math.min(ms, LOGOUT_STEP_TIMEOUT_MS);
+  await Promise.all(deps.signOuts.map((run) => withTimeout(Promise.resolve().then(run), stepMs).catch(() => undefined)));
+  app.relayNext();
+  return loggedIn ? 'deleted' : 'not-logged-in';
 }

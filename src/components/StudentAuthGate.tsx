@@ -16,9 +16,10 @@ function isExcludedPath(pathname: string): boolean {
     pathname === '/login' ||
     // アプリのGoogleログインの戻り先（ログインの途中なので確認しない。src/app/auth/）
     pathname.startsWith('/auth/') ||
-    // アプリの1回のログイン・ログアウトのリレーの途中（src/app/app-login・app-logout）
+    // アプリの1回のログイン・ログアウト・アカウント削除のリレーの途中（src/app/app-login・app-logout・app-delete-account）
     pathname === '/app-login' ||
     pathname === '/app-logout' ||
+    pathname === '/app-delete-account' ||
     pathname === '/account/setup' ||
     pathname.startsWith('/admin') ||
     pathname.startsWith('/qr-maker') ||

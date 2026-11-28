@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runAppLogin, runAppLogout, type RelayApi, type RelayState } from './appRelay.ts'
+import { runAppDeleteAccount, runAppLogin, runAppLogout, type RelayApi, type RelayState } from './appRelay.ts'
 
 const NEXT = 'https://xn--v8jk7cufve.jp/mypage'
 const NONCE = '0123456789abcdef0123456789abcdef'
@@ -133,4 +133,129 @@ test('ログアウト:どこかで失敗しても、残りを済ませて次へ'
     timeoutMs: 10,
   })
   assert.deepEqual(calls, ['signOut:admin', 'relayNext'])
+})
+
+// ---- アカウントの削除のリレー(/app-delete-account)----
+
+function deleteDeps(overrides: Partial<Parameters<typeof runAppDeleteAccount>[0]> = {}) {
+  const { calls, app } = fakeApp()
+  const replaced: string[] = []
+  const deps = {
+    relay: fakeRelay({ token: null }),
+    app,
+    ready: Promise.resolve(),
+    hash: '#n=' + NONCE + '&next=' + encodeURIComponent(NEXT),
+    cookie: 'gakkenpo_relay_nonce=' + NONCE,
+    hasSession: async () => {
+      calls.push('hasSession')
+      return true
+    },
+    deleteAccount: async () => {
+      calls.push('delete')
+      return { error: null }
+    },
+    signOuts: [async () => { calls.push('signOut') }],
+    replace: (url: string) => { replaced.push(url) },
+    ...overrides,
+  }
+  return { deps, calls, replaced }
+}
+
+test('削除:ログインしていれば、削除 → サインアウト → 次のサイトへ の順', async () => {
+  const { deps, calls, replaced } = deleteDeps()
+  assert.equal(await runAppDeleteAccount(deps), 'deleted')
+  assert.deepEqual(calls, ['hasSession', 'delete', 'signOut', 'relayNext'])
+  assert.deepEqual(replaced, [])
+})
+
+test('削除:アプリの準備(GakkenpoApp.ready)が済むまで何もしない', async () => {
+  let resolveReady: () => void = () => {}
+  const ready = new Promise<void>((resolve) => { resolveReady = resolve })
+  const { deps, calls } = deleteDeps({ ready })
+  const running = runAppDeleteAccount(deps)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(calls, [])
+  resolveReady()
+  assert.equal(await running, 'deleted')
+  assert.deepEqual(calls, ['hasSession', 'delete', 'signOut', 'relayNext'])
+})
+
+test('削除:失敗したら relayFail(サインアウトもしない。もう一度やり直せるように)', async () => {
+  const { deps, calls } = deleteDeps({
+    deleteAccount: async () => {
+      calls.push('delete')
+      return { error: new Error('管理者のアカウントは、ここからは削除できません。') }
+    },
+  })
+  assert.equal(await runAppDeleteAccount(deps), 'error')
+  assert.deepEqual(calls, ['hasSession', 'delete', 'relayFail'])
+})
+
+test('削除:途中で例外が出ても relayFail', async () => {
+  const { deps, calls } = deleteDeps({
+    deleteAccount: async () => {
+      calls.push('delete')
+      throw new Error('network')
+    },
+  })
+  assert.equal(await runAppDeleteAccount(deps), 'error')
+  assert.deepEqual(calls, ['hasSession', 'delete', 'relayFail'])
+})
+
+test('削除:返ってこなければ、待ちすぎずに relayFail', async () => {
+  const { deps, calls } = deleteDeps({
+    deleteAccount: () => {
+      calls.push('delete')
+      return new Promise(() => {})
+    },
+    timeoutMs: 10,
+  })
+  assert.equal(await runAppDeleteAccount(deps), 'error')
+  assert.deepEqual(calls, ['hasSession', 'delete', 'relayFail'])
+})
+
+test('削除:予約サイトにログインしていなければ、消すものはないので抜けてから次へ', async () => {
+  const { deps, calls } = deleteDeps({
+    hasSession: async () => {
+      calls.push('hasSession')
+      return false
+    },
+  })
+  assert.equal(await runAppDeleteAccount(deps), 'not-logged-in')
+  assert.deepEqual(calls, ['hasSession', 'signOut', 'relayNext'])
+})
+
+test('削除:ログインしているか分からなければ、消さずに relayFail', async () => {
+  const { deps, calls } = deleteDeps({
+    hasSession: async () => {
+      calls.push('hasSession')
+      throw new Error('storage')
+    },
+  })
+  assert.equal(await runAppDeleteAccount(deps), 'error')
+  assert.deepEqual(calls, ['hasSession', 'relayFail'])
+})
+
+test('削除:サインアウトが失敗しても、次のサイトへ進む', async () => {
+  const { deps, calls } = deleteDeps({
+    signOuts: [async () => { throw new Error('x') }, () => new Promise(() => {}), async () => { calls.push('signOut:2') }],
+    timeoutMs: 10,
+  })
+  assert.equal(await runAppDeleteAccount(deps), 'deleted')
+  assert.deepEqual(calls, ['hasSession', 'delete', 'signOut:2', 'relayNext'])
+})
+
+test('削除:合言葉が合わなければ(他人が作ったリンク)、何も消さずに元のページへ', async () => {
+  const relay = fakeRelay({ token: null }, false)
+  const { deps, calls, replaced } = deleteDeps({ relay, cookie: 'other=1' })
+  assert.equal(await runAppDeleteAccount(deps), 'nonce-mismatch')
+  assert.deepEqual(relay.checked, [[NONCE, 'other=1']])
+  assert.deepEqual(calls, [])
+  assert.deepEqual(replaced, [NEXT])
+})
+
+test('削除:リレーの関数が読めなかったら、何も消さずに relayFail', async () => {
+  const { deps, calls } = deleteDeps({ relay: null })
+  assert.equal(await runAppDeleteAccount(deps), 'error')
+  assert.deepEqual(calls, ['relayFail'])
 })
