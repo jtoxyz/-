@@ -45,6 +45,7 @@ export default function PaymentVisitSettings({
       .from('payment_visit_slots')
       .select(VISIT_SLOT_COLUMNS)
       .eq('is_active', true)
+      .eq('review_only', false)
       .gt('ends_at', new Date().toISOString())
       .order('starts_at', { ascending: true });
     if (fetchError) setError(fetchError.message);

@@ -97,6 +97,44 @@ begin
   select count(*) into n from public.app_push_due_new_events() where event_id = v_hidden;
   assert n = 0, 'app_push_due_new_events に review_only の企画が出てはいけない';
 
+  -- 6. 受付枠の選べる期間(resolve_payment_visit_slot)。審査用の枠が普通の企画の日数の数え方に入らない
+  declare
+    v_pay uuid; v_rev_slot uuid; v_real_slot uuid; v_rev_ev uuid; d date := (now() at time zone 'Asia/Tokyo')::date;
+  begin
+    insert into public.events (title, capacity, is_public, payment_required, payment_visit_required, payment_visit_window_days, review_only)
+      values ('テスト 支払い企画', 10, true, true, true, 1, false) returning id into v_pay;
+    insert into public.events (title, capacity, is_public, payment_required, payment_visit_required, payment_visit_window_days, review_only)
+      values ('テスト 審査用の支払い企画', 10, true, true, true, 1, true) returning id into v_rev_ev;
+    -- 審査用の枠:あした / 普通の枠:3日後(あした・あさっては普通の枠がない)
+    insert into public.payment_visit_slots (starts_at, ends_at, review_only)
+      values (((d + 1)::timestamp + time '12:00') at time zone 'Asia/Tokyo', ((d + 1)::timestamp + time '12:30') at time zone 'Asia/Tokyo', true)
+      returning id into v_rev_slot;
+    insert into public.payment_visit_slots (starts_at, ends_at, review_only)
+      values (((d + 3)::timestamp + time '12:00') at time zone 'Asia/Tokyo', ((d + 3)::timestamp + time '12:30') at time zone 'Asia/Tokyo', false)
+      returning id into v_real_slot;
+
+    -- 普通の企画:審査用の枠は選べない
+    begin
+      perform public.resolve_payment_visit_slot(v_pay, v_rev_slot);
+      assert false, '普通の企画で審査用の枠を選べてはいけない';
+    exception when others then
+      assert sqlerrm like '%受付できません%', '審査用の枠の断り方がおかしい: ' || sqlerrm;
+    end;
+    -- 普通の企画:審査用の枠が数に入らないので、窓(1日)の先頭は3日後の枠 = 選べる(期間外にならない)
+    perform public.resolve_payment_visit_slot(v_pay, v_real_slot);
+    -- 審査用の企画:審査用の枠を選べる
+    perform public.resolve_payment_visit_slot(v_rev_ev, v_rev_slot);
+    -- 審査用の枠を普通の企画の予約に結びつけられない(トリガー)
+    begin
+      insert into public.reservations (event_id, event_slot_id, student_name, student_number, university_email, status, payment_visit_slot_id)
+        select v_pay, es.id, 'x', '24B001', 's24b001@ge.osaka-sandai.ac.jp', 'reserved', v_rev_slot
+          from public.event_slots es where es.event_id = v_open limit 1;
+      assert false, '審査用の枠を普通の企画の予約に結びつけられてはいけない';
+    exception when others then
+      assert sqlerrm like '%審査用の支払い日時%' or sqlerrm like '%null value%' or sqlerrm like '%violates%', '結びつけの断り方がおかしい: ' || sqlerrm;
+    end;
+  end;
+
   raise notice 'review_only_events: ALL PASSED';
 end $$;
 

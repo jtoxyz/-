@@ -67,8 +67,10 @@ begin
     true, 0
   );
 
-  -- 支払いの受付枠(あしたから14日ぶん、毎日 12:00〜12:30 日本時間。審査用のアカウントと管理者にだけ見える)
+  -- 支払いの受付枠(あしたから14日のうち月〜金だけ、12:00〜12:30 日本時間。審査用のアカウントと管理者にだけ見える)
   for d in 1..14 loop
+    -- 土日は作らない(まわりへの影響を小さくするため。isodow: 月=1 … 日=7)
+    continue when extract(isodow from (v_today + d)) >= 6;
     insert into public.payment_visit_slots (starts_at, ends_at, note, is_active, review_only)
     values (
       ((v_today + d)::timestamp + time '12:00') at time zone 'Asia/Tokyo',

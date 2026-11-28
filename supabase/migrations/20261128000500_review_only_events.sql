@@ -113,7 +113,16 @@ create policy payment_visit_slots_authenticated_read on public.payment_visit_slo
 
 -- 4. 企画を返す関数 ----------------------------------------------------------------
 -- 4-1. get_public_events: 元の関数(20261007000100 の定義)を名前を変えて閉じ、同じ形の入口を作る
-alter function public.get_public_events() rename to get_public_events_unfiltered;
+-- 【大事】これより後で get_public_events / get_event_slots を作り直すときは、必ずこの入口(絞る版)を保つこと。
+--   元の本体を create or replace すると、審査用の企画が全員に見えてしまう。直すのは *_unfiltered の方。
+-- 流し直しても止まらないよう、rename は元の関数がまだあるときだけ行う。
+do $$
+begin
+  if to_regprocedure('public.get_public_events_unfiltered()') is null
+     and to_regprocedure('public.get_public_events()') is not null then
+    alter function public.get_public_events() rename to get_public_events_unfiltered;
+  end if;
+end $$;
 revoke all on function public.get_public_events_unfiltered() from public, anon, authenticated;
 
 create or replace function public.get_public_events()
@@ -133,7 +142,13 @@ revoke all on function public.get_public_events() from public;
 grant execute on function public.get_public_events() to anon, authenticated;
 
 -- 4-2. get_event_slots: 同じやり方
-alter function public.get_event_slots(uuid) rename to get_event_slots_unfiltered;
+do $$
+begin
+  if to_regprocedure('public.get_event_slots_unfiltered(uuid)') is null
+     and to_regprocedure('public.get_event_slots(uuid)') is not null then
+    alter function public.get_event_slots(uuid) rename to get_event_slots_unfiltered;
+  end if;
+end $$;
 revoke all on function public.get_event_slots_unfiltered(uuid) from public, anon, authenticated;
 
 create or replace function public.get_event_slots(p_event_id uuid)
@@ -224,6 +239,99 @@ drop trigger if exists block_review_only_event_reservation on public.reservation
 create trigger block_review_only_event_reservation
   before insert on public.reservations
   for each row execute function public.block_review_only_event_reservation();
+
+-- 5-2. 支払いの受付枠の選択(20261011000100 の定義から写し、審査用の枠の扱いだけ足した)
+-- security definer で RLS を通らないので、ここで自分で絞る:
+--   ・普通の企画:審査用の枠は「選べる枠」にも「選べる期間の日数の数え方」にも入れない(本物の学生の期間が狂わないように)
+--   ・審査用の企画:審査用の枠も普通の枠も両方数える
+create or replace function public.resolve_payment_visit_slot(p_event_id uuid, p_payment_visit_slot_id uuid)
+returns public.payment_visit_slots
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_required boolean;
+  v_window integer;
+  v_review boolean;
+  v_today date;
+  v_limit_date date;
+  v_slot public.payment_visit_slots%rowtype;
+begin
+  select coalesce(payment_required, false) and coalesce(payment_visit_required, false), payment_visit_window_days, review_only
+    into v_required, v_window, v_review
+  from public.events where id = p_event_id;
+
+  if not coalesce(v_required, false) then
+    return null;
+  end if;
+
+  if p_payment_visit_slot_id is null then
+    raise exception '委員会室に支払いに来る日時を選択してください。';
+  end if;
+
+  select * into v_slot from public.payment_visit_slots
+  where id = p_payment_visit_slot_id and is_active and ends_at > now()
+    and (not review_only or coalesce(v_review, false));
+
+  if not found then
+    raise exception '選択した支払い日時は受付できません。別の日時を選択してください。';
+  end if;
+
+  if v_window is not null then
+    v_today := (now() at time zone 'Asia/Tokyo')::date;
+    if v_window = 0 then
+      v_limit_date := v_today;
+    else
+      select x.d into v_limit_date
+      from (
+        select distinct (s.starts_at at time zone 'Asia/Tokyo')::date as d
+        from public.payment_visit_slots s
+        where s.is_active
+          and s.ends_at > now()
+          and (s.starts_at at time zone 'Asia/Tokyo')::date > v_today
+          and (not s.review_only or coalesce(v_review, false))
+      ) x
+      order by x.d
+      offset v_window - 1
+      limit 1;
+    end if;
+
+    if v_limit_date is not null and (v_slot.starts_at at time zone 'Asia/Tokyo')::date > v_limit_date then
+      raise exception '選択した支払い日時は選べる期間外です。もっと早い日時を選択してください。';
+    end if;
+  end if;
+
+  return v_slot;
+end $$;
+
+revoke all on function public.resolve_payment_visit_slot(uuid, uuid) from public, anon, authenticated;
+
+-- 5-3. 審査用の受付枠を、普通の企画の予約に結びつけない(管理者の admin_change_payment_visit_slot /
+--      admin_create_reservation_for_user も、予約の表への書き込みで一括して止める)
+create or replace function public.block_review_only_visit_slot()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.payment_visit_slot_id is not null
+     and exists (select 1 from public.payment_visit_slots v where v.id = new.payment_visit_slot_id and v.review_only)
+     and not exists (select 1 from public.events e where e.id = new.event_id and e.review_only) then
+    raise exception '審査用の支払い日時は、審査用の企画にしか使えません。';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.block_review_only_visit_slot() from public, anon, authenticated;
+
+drop trigger if exists block_review_only_visit_slot on public.reservations;
+create trigger block_review_only_visit_slot
+  before insert or update of payment_visit_slot_id, event_id on public.reservations
+  for each row execute function public.block_review_only_visit_slot();
 
 notify pgrst, 'reload schema';
 commit;
