@@ -139,7 +139,6 @@ test('ログアウト:どこかで失敗しても、残りを済ませて次へ'
 
 function deleteDeps(overrides: Partial<Parameters<typeof runAppDeleteAccount>[0]> = {}) {
   const { calls, app } = fakeApp()
-  const replaced: string[] = []
   const deps = {
     relay: fakeRelay({ token: null }),
     app,
@@ -155,17 +154,15 @@ function deleteDeps(overrides: Partial<Parameters<typeof runAppDeleteAccount>[0]
       return { error: null }
     },
     signOuts: [async () => { calls.push('signOut') }],
-    replace: (url: string) => { replaced.push(url) },
     ...overrides,
   }
-  return { deps, calls, replaced }
+  return { deps, calls }
 }
 
 test('削除:ログインしていれば、削除 → サインアウト → 次のサイトへ の順', async () => {
-  const { deps, calls, replaced } = deleteDeps()
+  const { deps, calls } = deleteDeps()
   assert.equal(await runAppDeleteAccount(deps), 'deleted')
   assert.deepEqual(calls, ['hasSession', 'delete', 'signOut', 'relayNext'])
-  assert.deepEqual(replaced, [])
 })
 
 test('削除:アプリの準備(GakkenpoApp.ready)が済むまで何もしない', async () => {
@@ -245,13 +242,13 @@ test('削除:サインアウトが失敗しても、次のサイトへ進む', a
   assert.deepEqual(calls, ['hasSession', 'delete', 'signOut:2', 'relayNext'])
 })
 
-test('削除:合言葉が合わなければ(他人が作ったリンク)、何も消さずに元のページへ', async () => {
+test('削除:合言葉が合わなければ(他人が作ったリンク)、何も消さずに relayFail(アプリが「消せた」と言わないように)', async () => {
   const relay = fakeRelay({ token: null }, false)
-  const { deps, calls, replaced } = deleteDeps({ relay, cookie: 'other=1' })
+  const { deps, calls } = deleteDeps({ relay, cookie: 'other=1' })
   assert.equal(await runAppDeleteAccount(deps), 'nonce-mismatch')
   assert.deepEqual(relay.checked, [[NONCE, 'other=1']])
-  assert.deepEqual(calls, [])
-  assert.deepEqual(replaced, [NEXT])
+  // サインアウトもしない(他人が作ったリンクで、予約サイトから抜けさせられないように)
+  assert.deepEqual(calls, ['relayFail'])
 })
 
 test('削除:リレーの関数が読めなかったら、何も消さずに relayFail', async () => {

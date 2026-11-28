@@ -45,7 +45,8 @@ export type GakkenpoAppApi = RelayAppApi & {
   /** アプリ・がっけんぽ.jp・予約・議事録の全部から抜ける。終わったら returnUrl に戻る */
   logout(returnUrl: string): Promise<void>;
   /**
-   * がっけんぽ.jp・予約・議事録(とアプリの Firebase)のアカウントをまとめて消す。終わったら returnUrl(かホーム)に戻る。
+   * がっけんぽ.jp・予約・議事録(とアプリの Firebase)のアカウントをまとめて消す。最後はがっけんぽ.jp のホームに移る。
+   * 何も消さずに止まったとき(管理者・通信できない・準備前)は、理由の文言を持つ Error で失敗する。
    * 予約サイトの分は、削除のリレーの途中の /app-delete-account(runAppDeleteAccount)で消す。古い版の app-shell.js には無い
    */
   deleteAccount?(returnUrl: string): Promise<void>;
@@ -190,8 +191,6 @@ export type AppDeleteAccountDeps = {
   deleteAccount(): Promise<{ error: unknown }>;
   /** 抜けるクライアント(予約サイトのクライアントと、アプリのブラウザ遠回りのログイン用のクライアント) */
   signOuts: Array<() => Promise<unknown>>;
-  /** location.replace */
-  replace(url: string): void;
   /** 削除を待つ長さ(ミリ秒)。サインアウトは1つ4秒まで */
   timeoutMs?: number;
 };
@@ -199,8 +198,10 @@ export type AppDeleteAccountDeps = {
 /**
  * /app-delete-account でする手順(アカウントの削除のリレーの途中。がっけんぽ.jp の分を消したあとに開かれる)。
  *   1. GakkenpoApp.ready を待つ
- *   2. 「#」の合言葉を確かめる。合わない(他人が作ったリンクを開いただけかもしれない)→ 何も消さずに戻り先へ。
- *      このページはアドレスを開くだけで消してしまうので、ログインのリレーと同じ合言葉で、本人の操作から来たことを確かめる
+ *   2. 「#」の合言葉を確かめる。合わない(他人が作ったリンクを開いただけかもしれない)→ 何も消さずに relayFail。
+ *      このページはアドレスを開くだけで消してしまうので、ログインのリレーと同じ合言葉で、本人の操作から来たことを確かめる。
+ *      relayFail は、削除のリレーでは「成功とは言わずに、議事録から抜けて元のページに app_delete_error=1 で戻る」
+ *      (がっけんぽ.jp の app-shell.js。アプリ・がっけんぽ.jp からは抜けさせない)
  *   3. 予約サイトにログインしていれば、自分のアカウントを消す(delete_my_account)。
  *      消せなかった(管理者・通信が切れた・返ってこない)→ relayFail。サインアウトもしない(もう一度やり直せるように)。
  *      サーバーでは1つの処理の中でまとめて消すので、半分だけ消えた状態にはならない。もう一度呼んでも失敗しない
@@ -217,7 +218,9 @@ export async function runAppDeleteAccount(deps: AppDeleteAccountDeps): Promise<A
   }
   const state = relay.parseRelayHash(deps.hash);
   if (!relay.checkRelayNonce(state.nonce, deps.cookie)) {
-    deps.replace(state.next);
+    // 何も消さず、サインアウトもしない。relayFail で「削除が最後まで終わらなかった」として戻る
+    // (そのまま元のページへ進むと、アプリの利用者には削除が済んだように見えてしまうため)
+    app.relayFail();
     return 'nonce-mismatch';
   }
 

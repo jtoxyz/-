@@ -5,7 +5,7 @@
 // ここで予約サイトのアカウントを消して(delete_my_account)、予約サイトから抜けて、次のサイト(議事録)へ進む。
 // 手順は src/lib/appRelay.ts の runAppDeleteAccount。
 // アプリの外(ふつうのブラウザ)では何もしない(他人が作ったリンクで勝手に消されないように)。
-// アプリの中でも、「#」の合言葉が この端末の Cookie と合わなければ何も消さない。
+// アプリの中でも、「#」の合言葉が この端末の Cookie と合わなければ何も消さない(relayFail で「終わらなかった」として戻る)。
 // 通知の端末(app_push_devices)は、delete_my_account の中で消す。
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -48,7 +48,6 @@ export default function AppDeleteAccountPage() {
           () => supabase.auth.signOut({ scope: 'local' }),
           () => appOAuthSupabase.auth.signOut({ scope: 'local' }),
         ],
-        replace: (url) => window.location.replace(url),
       });
     })();
   }, []);
