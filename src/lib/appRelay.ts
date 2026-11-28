@@ -204,8 +204,10 @@ export type AppDeleteAccountDeps = {
  *      このページはアドレスを開くだけで消してしまうので、ログインのリレーと同じ合言葉で、本人の操作から来たことを確かめる。
  *      relayFail は、削除のリレーでは「成功とは言わずに、議事録から抜けて元のページに app_delete_error=1 で戻る」
  *      (がっけんぽ.jp の app-shell.js。アプリ・がっけんぽ.jp からは抜けさせない)
- *   3. 予約サイトのログインが切れていたら、# のトークン(がっけんぽ.jp の deleteAccount が選び直した Google の ID トークン)で入り直す。
- *      トークンがない・入り直せない → 消せたとは言えないので relayFail(古い版のアプリなどで、予約のアカウントが残っているかもしれないため)
+ *   3. # にトークン(がっけんぽ.jp の deleteAccount が選び直した Google の ID トークン)があれば、
+ *      予約にログインが残っていても、必ずそのアカウントに入り直す(残っていたのが別の人のログインでも、その人を消さないように)。
+ *      入り直せない → 何も消さずに relayFail。
+ *      トークンがない→ 今のログインのアカウントを消す。ログインもない → 消せたとは言えないので relayFail
  *   4. 自分のアカウントを消す(delete_my_account)。
  *      消せなかった(管理者・通信が切れた・返ってこない)→ relayFail。サインアウトもしない(もう一度やり直せるように)。
  *      サーバーでは1つの処理の中でまとめて消すので、半分だけ消えた状態にはならない。もう一度呼んでも失敗しない
@@ -229,31 +231,27 @@ export async function runAppDeleteAccount(deps: AppDeleteAccountDeps): Promise<A
   }
 
   const ms = deps.timeoutMs ?? DELETE_TIMEOUT_MS;
-  let loggedIn: boolean;
-  try {
-    const result = await withTimeout(Promise.resolve().then(deps.hasSession), ms);
-    if (result === TIMED_OUT) throw new Error('timeout');
-    loggedIn = result;
-  } catch {
+  const fail = (result: AppDeleteAccountResult) => {
     app.relayFail();
-    return 'error';
-  }
-
-  if (!loggedIn) {
+    return result;
+  };
+  if (state.token) {
+    // トークンがあれば、ログインが残っていても必ずその Google アカウントに入り直す(残っていた人を消さないように)
     const token = state.token;
-    if (!token) {
-      app.relayFail();
-      return 'not-logged-in';
-    }
     try {
       const result = await withTimeout(Promise.resolve().then(() => deps.signInWithIdToken(token)), ms);
-      if (result === TIMED_OUT || result.error) {
-        app.relayFail();
-        return 'error';
-      }
+      if (result === TIMED_OUT || result.error) return fail('error');
     } catch {
-      app.relayFail();
-      return 'error';
+      return fail('error');
+    }
+  } else {
+    // トークンがない:今のログインのアカウントを消す。ログインもなければ、消せたとは言えない
+    try {
+      const result = await withTimeout(Promise.resolve().then(deps.hasSession), ms);
+      if (result === TIMED_OUT) return fail('error');
+      if (!result) return fail('not-logged-in');
+    } catch {
+      return fail('error');
     }
   }
 

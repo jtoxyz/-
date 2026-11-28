@@ -215,7 +215,7 @@ test('削除:返ってこなければ、待ちすぎずに relayFail', async () 
   assert.deepEqual(calls, ['hasSession', 'delete', 'relayFail'])
 })
 
-test('削除:予約サイトのログインが切れていて # にトークンがあれば、入り直してから消す', async () => {
+test('削除:# にトークンがあれば、予約のログインが切れていても、まずその Google アカウントに入り直してから消す', async () => {
   const { deps, calls } = deleteDeps({
     relay: fakeRelay({ token: 'id-token' }),
     hasSession: async () => {
@@ -224,27 +224,35 @@ test('削除:予約サイトのログインが切れていて # にトークン�
     },
   })
   assert.equal(await runAppDeleteAccount(deps), 'deleted')
-  assert.deepEqual(calls, ['hasSession', 'signIn:id-token', 'delete', 'signOut', 'relayNext'])
+  assert.deepEqual(calls, ['signIn:id-token', 'delete', 'signOut', 'relayNext'])
 })
 
-test('削除:入り直せなかった(エラー・例外・返ってこない)→ 消さずに relayFail', async () => {
-  for (const signInWithIdToken of [
-    async () => ({ error: new Error('invalid') }),
-    async () => { throw new Error('network') },
-    () => new Promise<{ error: unknown }>(() => {}),
-  ]) {
-    const { deps, calls } = deleteDeps({
-      relay: fakeRelay({ token: 'id-token' }),
-      hasSession: async () => false,
-      signInWithIdToken,
-      timeoutMs: 10,
-    })
-    assert.equal(await runAppDeleteAccount(deps), 'error')
-    assert.deepEqual(calls, ['relayFail'])
+test('削除:予約に(別の人かもしれない)ログインが残っていても、トークンがあれば入り直してから消す(残っていた人は消さない)', async () => {
+  const { deps, calls } = deleteDeps({ relay: fakeRelay({ token: 'id-token' }) })
+  assert.equal(await runAppDeleteAccount(deps), 'deleted')
+  assert.deepEqual(calls, ['signIn:id-token', 'delete', 'signOut', 'relayNext'])
+})
+
+test('削除:トークンで入り直せなかった(エラー・例外・返ってこない)→ ログインが残っていても消さずに relayFail', async () => {
+  for (const hasSession of [true, false]) {
+    for (const signInWithIdToken of [
+      async () => ({ error: new Error('invalid') }),
+      async () => { throw new Error('network') },
+      () => new Promise<{ error: unknown }>(() => {}),
+    ]) {
+      const { deps, calls } = deleteDeps({
+        relay: fakeRelay({ token: 'id-token' }),
+        hasSession: async () => hasSession,
+        signInWithIdToken,
+        timeoutMs: 10,
+      })
+      assert.equal(await runAppDeleteAccount(deps), 'error')
+      assert.deepEqual(calls, ['relayFail'], String(hasSession))
+    }
   }
 })
 
-test('削除:予約サイトのログインが切れていて、トークンもない → 消せたとは言わずに relayFail', async () => {
+test('削除:トークンがなく、予約にもログインしていない → 消せたとは言わずに relayFail', async () => {
   const { deps, calls } = deleteDeps({
     hasSession: async () => {
       calls.push('hasSession')
@@ -253,12 +261,6 @@ test('削除:予約サイトのログインが切れていて、トークンも�
   })
   assert.equal(await runAppDeleteAccount(deps), 'not-logged-in')
   assert.deepEqual(calls, ['hasSession', 'relayFail'])
-})
-
-test('削除:ログインしていれば、トークンがあっても入り直さない', async () => {
-  const { deps, calls } = deleteDeps({ relay: fakeRelay({ token: 'id-token' }) })
-  assert.equal(await runAppDeleteAccount(deps), 'deleted')
-  assert.deepEqual(calls, ['hasSession', 'delete', 'signOut', 'relayNext'])
 })
 
 test('削除:ログインしているか分からなければ、消さずに relayFail', async () => {
