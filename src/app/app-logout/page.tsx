@@ -4,10 +4,11 @@
 // がっけんぽ.jp から抜けたあとに開かれる。ここで予約サイトから抜けて、次のサイト(議事録)へ進む。
 // 手順は src/lib/appRelay.ts の runAppLogout:
 //   1. この端末の通知を、今の人から外す(同じスマホで次にログインした人に、前の人の予約の通知が届かないように)
-//   2. 学生用・管理用のクライアントの両方から抜ける(このスマホの分だけ。パソコンなどほかの端末のログインはそのまま)
+//   2. 予約サイトのクライアントから抜ける(このスマホの分だけ。パソコンなどほかの端末のログインはそのまま)。
+//      管理者も同じクライアントでログインしている(前は管理用のクライアントが別にあった)
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { adminSupabase, appOAuthSupabase, supabase } from '@/lib/supabase';
+import { appOAuthSupabase, supabase } from '@/lib/supabase';
 import { appDeviceToken, isNativeApp } from '@/lib/nativeApp';
 import { runAppLogout, waitForValue } from '@/lib/appRelay';
 
@@ -39,7 +40,6 @@ export default function AppLogoutPage() {
         },
         signOuts: [
           () => supabase.auth.signOut({ scope: 'local' }),
-          () => adminSupabase.auth.signOut({ scope: 'local' }),
           () => appOAuthSupabase.auth.signOut({ scope: 'local' }),
         ],
       });

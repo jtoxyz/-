@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import AdminNav from '@/components/AdminNav';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 
 export default function StudentNumberSettingsPage() {

@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import AdminNav from '@/components/AdminNav';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 import { TriangleAlert } from 'lucide-react';
 

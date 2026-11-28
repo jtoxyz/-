@@ -7,7 +7,7 @@ import { useAdminAuth } from '@/hooks/useAdminAuth';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 import { STUDENT_EMAIL_DOMAIN, studentNumberFromEmail } from '@/lib/config';
 import { formatJstDateTime } from '@/lib/jst';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 
 type EventItem = { id: string; title: string; is_public: boolean; starts_at: string | null };
 type StaffRow = {

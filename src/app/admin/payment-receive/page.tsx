@@ -5,7 +5,7 @@ import AdminNav from '@/components/AdminNav';
 import PaymentReceiveDesk from '@/components/payment/PaymentReceiveDesk';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
-import { adminSupabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 
 type EventRow = { id: string; title: string; payment_confirm_mode?: string | null };
 
@@ -18,7 +18,7 @@ export default function AdminPaymentReceivePage() {
 
   useLoadEffect(async () => {
     if (authLoading || !user) return;
-    const { data, error: fetchError } = await adminSupabase
+    const { data, error: fetchError } = await supabase
       .from('events')
       .select('*')
       .eq('payment_required', true)
@@ -63,7 +63,7 @@ export default function AdminPaymentReceivePage() {
                     {events.map((event) => <option key={event.id} value={event.id}>{event.title}</option>)}
                   </select>
                 </div>
-                {eventId && <PaymentReceiveDesk key={eventId} client={adminSupabase} eventId={eventId} isAdmin />}
+                {eventId && <PaymentReceiveDesk key={eventId} client={supabase} eventId={eventId} isAdmin />}
               </>
             )}
           </div>

@@ -1,76 +1,70 @@
 'use client';
 
-import { useState } from 'react';
+// 管理者のログイン画面。管理者も、学生と同じように大学のGoogleアカウントでログインする
+// (前のメールとパスワードのログインはやめた)。
+// 管理者かどうかは、ログインしたアカウントが admin_users にいるかで決まる(src/hooks/useAdminAuth.ts)。
+// ログインが終わると /admin に戻り、管理者でなければ、ここに「管理者権限がありません」と出して戻ってくる。
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { TriangleAlert } from 'lucide-react';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { LogIn, TriangleAlert } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { STUDENT_EMAIL_DOMAIN } from '@/lib/config';
+import { startUniversityGoogleLogin } from '@/lib/googleLogin';
 import { useQueryParam } from '@/hooks/useQueryParam';
+
+/** /admin から戻されたときの理由(?reason=)。知らない値なら何も出さない */
+function reasonMessage(reason: string | null | undefined): string | null {
+  if (reason === 'check-failed') return '管理者情報の確認に失敗しました。通信状況を確認して、もう一度ログインしてください。';
+  if (reason === 'not-admin') return 'このアカウントには管理者権限がありません。';
+  return null;
+}
 
 export default function AdminLoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 今ログインしているアカウント(管理者ではないとき、どのアカウントか分かるように出す)
+  const [currentEmail, setCurrentEmail] = useState<string | null>(null);
   const reason = useQueryParam('reason');
-  const shownError = error ?? (reason === 'check-failed'
-    ? '管理者情報の確認に失敗しました。通信状況を確認して、もう一度ログインしてください。'
-    : null);
+  const shownError = error ?? reasonMessage(reason);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setLoading(true);
-
-    try {
-      // 1. Sign in with email and password
-      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-
-      if (authError) {
-        setError(authError.message || 'ログインに失敗しました。');
-        setLoading(false);
-        return;
-      }
-
-      if (!authData.user) {
-        setError('ユーザー情報が取得できませんでした。');
-        setLoading(false);
-        return;
-      }
-
-      // 2. Verify if user is an admin by querying the admin_users table
-      const { data: adminData, error: adminError } = await supabase
+  // もう管理者としてログインしているなら、そのまま管理画面へ
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const { data } = await supabase.auth.getSession();
+      const user = data.session?.user;
+      if (!active || !user) return;
+      const { data: adminRow, error: adminError } = await supabase
         .from('admin_users')
         .select('user_id')
-        .eq('user_id', authData.user.id)
+        .eq('user_id', user.id)
         .maybeSingle();
-
-      if (adminError) {
-        console.error('Error verifying admin status:', adminError);
-        setError('管理者情報の検証中にエラーが発生しました。');
-        await supabase.auth.signOut({ scope: 'local' });
-        setLoading(false);
+      if (!active) return;
+      if (!adminError && adminRow) {
+        router.replace('/admin/events');
         return;
       }
+      setCurrentEmail(user.email ?? null);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
-      if (!adminData) {
-        setError('このアカウントには管理者権限がありません。');
-        // Sign out immediately to clear session
-        await supabase.auth.signOut({ scope: 'local' });
-        setLoading(false);
-        return;
-      }
-
-      // Success: Redirect to admin dashboard
-      router.push('/admin/events');
-    } catch (err) {
-      console.error('Login error:', err);
-      setError('予期しないエラーが発生しました。');
+  const handleLogin = async () => {
+    setError(null);
+    setLoading(true);
+    // アプリの中ならアプリのログイン(3つのサイトに入る)、ブラウザなら Google の画面へ。終わったら /admin に戻ってくる
+    const result = await startUniversityGoogleLogin('/admin');
+    if (result.kind === 'error') {
+      setError(result.message);
       setLoading(false);
+    } else if (result.kind === 'stayed') {
+      setLoading(false);
+    } else if (result.retryAfterMs) {
+      setTimeout(() => setLoading(false), result.retryAfterMs);
     }
   };
 
@@ -97,45 +91,28 @@ export default function AdminLoginPage() {
           </div>
         )}
 
-        <form onSubmit={handleLogin}>
-          <div className="form-group">
-            <label className="form-label" htmlFor="email">メールアドレス</label>
-            <input
-              id="email"
-              type="email"
-              className="form-input"
-              placeholder="admin@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              disabled={loading}
-              required
-            />
-          </div>
+        {currentEmail && (
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '16px', wordBreak: 'break-all' }}>
+            今は {currentEmail} でログインしています。管理者のアカウントでログインし直してください。
+          </p>
+        )}
 
-          <div className="form-group">
-            <label className="form-label" htmlFor="password">パスワード</label>
-            <input
-              id="password"
-              type="password"
-              className="form-input"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={loading}
-              required
-            />
-          </div>
+        <button
+          type="button"
+          className="btn btn-danger"
+          onClick={handleLogin}
+          disabled={loading}
+          style={{ width: '100%' }}
+        >
+          <LogIn size={19} aria-hidden="true" />
+          {loading ? 'Googleログインを開始しています...' : '大学のGoogleアカウントでログイン'}
+        </button>
 
-          <div style={{ marginTop: '30px' }}>
-            <button
-              type="submit"
-              className="btn btn-danger"
-              disabled={loading}
-            >
-              {loading ? '認証中...' : '管理者ログイン'}
-            </button>
-          </div>
-        </form>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', marginTop: '16px', lineHeight: 1.7 }}>
+          メールアドレスが
+          <strong className="nowrap" style={{ marginLeft: 4 }}>@{STUDENT_EMAIL_DOMAIN}</strong>
+          の大学のアカウントを選んでください。管理者として登録されたアカウントだけが入れます。
+        </p>
       </div>
     </div>
   );

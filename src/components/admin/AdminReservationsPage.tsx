@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { BarChart3, CalendarDays, Ticket, ClipboardCopy, Download, GraduationCap, Mail, Trash2, TriangleAlert, UserRound, X } from 'lucide-react';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import AdminNav from '@/components/AdminNav';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { type SurveyAnswers, type SurveyQuestion, type SurveyQuestionSummary, formatSurveyAnswer, summarizeSurvey } from '@/lib/survey';
 import { PAYMENT_LABEL, facultyGradeSheet, formatDateTime, reservationListSheet, summaryNote, surveyStatsSheet, totalsSheet } from '@/lib/reservationExport';
 import { type XlsxSheet, downloadXlsx } from '@/lib/xlsx';

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { SURVEY_TYPE_LABELS, isChoiceQuestion, type SurveyQuestion, type SurveyQuestionType, type SurveyShowIf } from '@/lib/survey';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 

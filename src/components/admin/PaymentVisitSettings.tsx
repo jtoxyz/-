@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from 'react';
 import Link from 'next/link';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { PAYMENT_ROOM_LABEL } from '@/lib/config';
 import { type PaymentVisitSlot, VISIT_SLOT_COLUMNS, VISIT_WINDOW_OPTIONS, formatVisitSlot, jstDateKey, visitSlotPlace } from '@/lib/paymentVisit';
 import { useLoadEffect } from '@/hooks/useLoadEffect';

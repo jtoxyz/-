@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { LogIn, ShieldCheck } from 'lucide-react';
-import { appOAuthSupabase, supabase } from '@/lib/supabase';
-import { isNativeApp } from '@/lib/nativeApp';
+import { supabase } from '@/lib/supabase';
+import { startUniversityGoogleLogin } from '@/lib/googleLogin';
 import { STUDENT_EMAIL_DOMAIN, isStudentEmail } from '@/lib/config';
 import { safeNextPath } from '@/lib/safeNextPath';
 import { useQueryParam } from '@/hooks/useQueryParam';
@@ -38,64 +38,15 @@ export default function StudentLoginPage() {
   const handleLogin = async () => {
     setError(null);
     setLoading(true);
-
-    // スマホアプリの中で、アプリのGoogleログインが使えるとき：アプリが1回ログインして、がっけんぽ.jp・予約・議事録の3つに入る
-    // （予約サイトの分は /app-login。終わったらこのページの戻り先 nextPath に戻ってくる）
-    const shell = isNativeApp() ? window.GakkenpoApp : undefined;
-    if (shell?.supportsNativeLogin()) {
-      try {
-        await shell.login(new URL(nextPath, window.location.origin).href);
-      } catch {
-        setError('Googleログインを開始できませんでした。');
-      }
-      // ログインの画面を閉じたときなどは、このページに残るので、ボタンを押せる状態に戻す
+    // アプリの中・古い版のアプリ・ふつうのブラウザで始め方が違う（src/lib/googleLogin.ts）。終わったら nextPath に戻ってくる
+    const result = await startUniversityGoogleLogin(nextPath);
+    if (result.kind === 'error') {
+      setError(result.message);
       setLoading(false);
-      return;
-    }
-
-    // アプリのGoogleログインがまだ使えないアプリ（準備中・古い版）では、今までどおりスマホのブラウザでログインして戻ってくる。
-    // Googleがアプリの中の画面でのログインを禁止しているため。
-    // （ログインのアドレスはアプリが自動でブラウザで開く。戻り先は /auth/app-return → アプリ → /auth/app-callback）
-    // このブラウザに出る遠回りは、アプリのログインが全員に行き渡ったら消す（後の作業）
-    if (isNativeApp()) {
-      const returnUrl = new URL('/auth/app-return', window.location.origin);
-      returnUrl.searchParams.set('next', nextPath);
-      const { data, error: appError } = await appOAuthSupabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: returnUrl.toString(),
-          scopes: 'openid email profile',
-          skipBrowserRedirect: true,
-          queryParams: { hd: STUDENT_EMAIL_DOMAIN, prompt: 'select_account' },
-        },
-      });
-      if (appError || !data?.url) {
-        setError(appError?.message || 'Googleログインを開始できませんでした。');
-        setLoading(false);
-        return;
-      }
-      window.location.href = data.url;
-      // ブラウザから戻ってこなかったときのために、ボタンを押せる状態に戻しておく
-      setTimeout(() => setLoading(false), 4000);
-      return;
-    }
-
-    const redirectTo = `${window.location.origin}${nextPath}`;
-    const { error: signInError } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo,
-        scopes: 'openid email profile',
-        queryParams: {
-          hd: STUDENT_EMAIL_DOMAIN,
-          prompt: 'select_account',
-        },
-      },
-    });
-
-    if (signInError) {
-      setError(signInError.message || 'Googleログインを開始できませんでした。');
+    } else if (result.kind === 'stayed') {
       setLoading(false);
+    } else if (result.retryAfterMs) {
+      setTimeout(() => setLoading(false), result.retryAfterMs);
     }
   };
 

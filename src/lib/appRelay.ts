@@ -134,7 +134,7 @@ export type AppLogoutDeps = {
   app: RelayAppApi;
   /** この端末の通知を、ログインしている人から外す(ログアウトより前に呼ぶ。外すにはログインが要る) */
   unlinkDevice(): Promise<unknown>;
-  /** 抜けるクライアント(学生用・管理用) */
+  /** 抜けるクライアント(予約サイトのクライアントと、アプリのブラウザ遠回りのログイン用のクライアント) */
   signOuts: Array<() => Promise<unknown>>;
   /** 1つの手順を待つ長さ(ミリ秒) */
   timeoutMs?: number;
@@ -143,7 +143,7 @@ export type AppLogoutDeps = {
 /**
  * /app-logout でする手順。
  *   1. この端末の通知を外す(同じスマホで次にログインした人に、前の人の予約の通知が届かないように)
- *   2. 学生用・管理用のクライアントの両方から抜ける
+ *   2. 予約サイトのクライアント(学生・管理者の両方が使う)などから抜ける
  *   3. 次のサイトへ(relayNext)。どこかで失敗しても、残りのサイトからは抜けられるように必ず進む
  */
 export async function runAppLogout(deps: AppLogoutDeps): Promise<void> {

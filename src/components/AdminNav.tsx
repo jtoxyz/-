@@ -18,7 +18,9 @@ import {
   ScanLine,
   Users,
 } from 'lucide-react';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
+import { isNativeApp } from '@/lib/nativeApp';
+import { logOutOfSite } from '@/lib/siteLogout';
 
 const iconStyle = { marginRight: '6px', verticalAlign: 'middle', flexShrink: 0 } as const;
 
@@ -53,8 +55,14 @@ export default function AdminNav() {
 
   const handleLogout = async () => {
     try {
-      await supabase.auth.signOut({ scope: 'local' });
-      router.push('/admin/login');
+      // アプリの中では、アプリ・がっけんぽ.jp・予約・議事録の全部から抜けて、この端末の通知も外す（src/lib/siteLogout.ts）
+      const result = await logOutOfSite({
+        inApp: isNativeApp(),
+        app: window.GakkenpoApp,
+        returnUrl: new URL('/admin/login', window.location.origin).href,
+        signOutLocal: () => supabase.auth.signOut({ scope: 'local' }),
+      });
+      if (result === 'local') router.push('/admin/login');
     } catch (e) {
       console.error('Logout error', e);
     }

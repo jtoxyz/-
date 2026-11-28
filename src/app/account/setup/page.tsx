@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BadgeCheck, LockKeyhole } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { isNativeApp } from '@/lib/nativeApp';
+import { logOutOfSite } from '@/lib/siteLogout';
 import { studentNumberFromEmail } from '@/lib/config';
 import { safeNextPath } from '@/lib/safeNextPath';
 import { useQueryParam } from '@/hooks/useQueryParam';
@@ -126,9 +128,16 @@ export default function AccountSetupPage() {
   };
 
   // 大学のアカウント以外で登録しようとしたときなどに、選び直せるようにする
+  // アプリの中では、アプリ・がっけんぽ.jp・予約・議事録の全部から抜けて、この端末の通知も外す（src/lib/siteLogout.ts）。
+  // 終わったら予約サイトのトップに戻る（そこからログインし直す）
   const handleSwitchAccount = async () => {
-    await supabase.auth.signOut({ scope: 'local' });
-    router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
+    const result = await logOutOfSite({
+      inApp: isNativeApp(),
+      app: window.GakkenpoApp,
+      returnUrl: new URL('/', window.location.origin).href,
+      signOutLocal: () => supabase.auth.signOut({ scope: 'local' }),
+    });
+    if (result === 'local') router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
   };
 
   if (loading) {

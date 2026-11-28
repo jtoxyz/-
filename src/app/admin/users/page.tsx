@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { Save, Search, TicketPlus, UserRoundCog, X } from 'lucide-react';
 import AdminNav from '@/components/AdminNav';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { type PaymentVisitSlot, VISIT_SLOT_COLUMNS, formatVisitSlot, jstDateKey } from '@/lib/paymentVisit';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 

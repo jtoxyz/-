@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import AdminNav from '@/components/AdminNav';
-import { adminSupabase as supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { Copy, FolderOpen, Package, Pencil, Plus, Ticket, TriangleAlert, Users, X } from 'lucide-react';
 
 type BackupRow = { ticket_type?: string; status?: string };

@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { BadgeCheck, LogOut, UserRound } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { isNativeApp } from '@/lib/nativeApp';
+import { logOutOfSite } from '@/lib/siteLogout';
 
 type Profile = {
   student_name: string;
@@ -54,8 +56,15 @@ export default function StudentAccountMenu() {
   }, [hidden]);
 
   const handleLogout = async () => {
-    await supabase.auth.signOut({ scope: 'local' });
-    setState({ profile: null, isStaff: false });
+    // アプリの中では、アプリ・がっけんぽ.jp・予約・議事録の全部から抜けて、この端末の通知も外す（src/lib/siteLogout.ts）。
+    // 終わったら今のページに戻ってくる
+    const result = await logOutOfSite({
+      inApp: isNativeApp(),
+      app: window.GakkenpoApp,
+      returnUrl: window.location.href,
+      signOutLocal: () => supabase.auth.signOut({ scope: 'local' }),
+    });
+    if (result === 'local') setState({ profile: null, isStaff: false });
   };
 
   const { profile, isStaff } = state;

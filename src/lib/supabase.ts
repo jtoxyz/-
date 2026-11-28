@@ -3,6 +3,10 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
+/**
+ * 予約サイトのクライアント。学生・スタッフ・管理者のどれも、大学のGoogleアカウントでこれにログインする。
+ * 管理者かどうかは、ログインしている人が admin_users にいるかで決まる（src/hooks/useAdminAuth.ts）。
+ */
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 /**
@@ -20,13 +24,14 @@ export const appOAuthSupabase = createClient(supabaseUrl, supabaseAnonKey, {
 });
 
 /**
- * 管理画面専用のクライアント。ログイン状態を学生用とは別のキーに保存するので、
- * 同じブラウザで管理者アカウントと大学アカウントに同時にログインできる。
- * 学生のGoogleログインの戻りURLは学生用クライアントだけが読む（detectSessionInUrl: false）。
+ * 前は管理画面だけ別のクライアント（ログイン状態の保存先 sb-committee-admin-auth。メールとパスワードでログイン）を使っていた。
+ * 今は管理者も大学のGoogleアカウントで上の supabase にログインするので、古い保存先は使わない。
+ * 前の管理者のログイン状態がこの端末に残らないように、開いたときに消しておく。
  */
-export const adminSupabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    storageKey: 'sb-committee-admin-auth',
-    detectSessionInUrl: false,
-  },
-});
+if (typeof window !== 'undefined') {
+  try {
+    window.localStorage.removeItem('sb-committee-admin-auth');
+  } catch {
+    // 保存先が使えないブラウザ（シークレットモードなど）では何もしない
+  }
+}

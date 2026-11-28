@@ -5,6 +5,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import type { Session } from '@supabase/supabase-js';
 import { Ban, TriangleAlert } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { isNativeApp } from '@/lib/nativeApp';
+import { logOutOfSite } from '@/lib/siteLogout';
 import { type AccessStatus, fetchMyAccessStatus } from '@/lib/accessStatus';
 import { AccessStatusContext } from '@/components/AccessStatusContext';
 
@@ -175,7 +177,13 @@ export default function StudentAuthGate({ children }: { children: React.ReactNod
           className="btn btn-secondary"
           style={{ width: '100%' }}
           onClick={() => {
-            void supabase.auth.signOut({ scope: 'local' });
+            // アプリの中では、アプリ・がっけんぽ.jp・予約・議事録の全部から抜けて、この端末の通知も外す（src/lib/siteLogout.ts）
+            void logOutOfSite({
+              inApp: isNativeApp(),
+              app: window.GakkenpoApp,
+              returnUrl: new URL('/', window.location.origin).href,
+              signOutLocal: () => supabase.auth.signOut({ scope: 'local' }),
+            });
           }}
         >
           別のアカウントでログインする（ログアウト）
