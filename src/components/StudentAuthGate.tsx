@@ -6,6 +6,7 @@ import type { Session } from '@supabase/supabase-js';
 import { Ban, TriangleAlert } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { isNativeApp } from '@/lib/nativeApp';
+import { tryAppReconnect } from '@/lib/appReconnect';
 import { logOutOfSite } from '@/lib/siteLogout';
 import { type AccessStatus, fetchMyAccessStatus } from '@/lib/accessStatus';
 import { AccessStatusContext } from '@/components/AccessStatusContext';
@@ -77,6 +78,26 @@ export default function StudentAuthGate({ children }: { children: React.ReactNod
         verifiedUserId = null;
         cachedAccess = null;
         setState('checking');
+        // アプリの中で、アプリはログインしたままなら、ログインの画面へ移る前に裏でつなぎ直す(src/lib/appReconnect.ts)。
+        // ふつうのブラウザ・アプリのログインの準備前・少し前に試したときは、今までどおりログインの画面へ
+        if (isNativeApp()) {
+          const result = await tryAppReconnect({
+            inApp: true,
+            getApp: () => window.GakkenpoApp,
+            isLoggedIn: async () => Boolean((await supabase.auth.getSession()).data.session),
+          });
+          if (!active) return;
+          // つなぎ直しを始めた:アプリが別のページへ移るので、「確認しています」のまま待つ
+          if (result === 'login') return;
+          if (result === 'ok') {
+            const { data } = await supabase.auth.getSession();
+            if (!active) return;
+            if (data.session) {
+              void checkAccount(data.session);
+              return;
+            }
+          }
+        }
         router.replace(loginPath(pathname));
         return;
       }

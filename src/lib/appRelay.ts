@@ -43,7 +43,15 @@ export type GakkenpoAppApi = RelayAppApi & {
   /** アプリ・がっけんぽ.jp・予約・議事録の全部から抜ける。終わったら returnUrl に戻る */
   logout(returnUrl: string): Promise<void>;
   freshIdToken(): Promise<{ firebase: string } | null>;
+  /**
+   * この画面のログインが切れていて、アプリはログインしたままなら、アプリのログインでつなぎ直す(appReconnect.ts)。
+   * 古い版の app-shell.js には無い
+   */
+  reconnect?(isLoggedIn: () => Promise<boolean>): Promise<ReconnectResult>;
 };
+
+/** GakkenpoApp.reconnect の答え(ok:ログインしていた/skipped:つなぎ直さなかった/login:つなぎ直しを始めた) */
+export type ReconnectResult = 'ok' | 'skipped' | 'login';
 
 /**
  * app-shell.js は、ページの部品より後に読み込まれることがある。window.GakkenpoApp ができるまで少し待つ。
