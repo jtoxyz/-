@@ -1,6 +1,13 @@
 -- アプリ通知:支払いの受付時間(当日朝8:00・1時間前)と開催日の朝8:00に送る相手を選ぶ関数。
 -- 二重送信は app_push_sent(kind, ref_id) で防ぐ(送る処理は Edge Function app-push)。
 -- 日付・時刻の判定はすべて日本時間(Asia/Tokyo)。p_now はテスト用(本番は引数なしで呼ぶ)。
+-- app_push_sent.kind の check は元のマイグレーションで名前なしの列制約として書かれたので、
+-- Postgres が付けた名前 app_push_sent_kind_check を作り直し、新しい3種類を許す。
+alter table public.app_push_sent drop constraint if exists app_push_sent_kind_check;
+alter table public.app_push_sent add constraint app_push_sent_kind_check
+  check (kind in ('new_event', 'reminder_24h', 'reminder_1h',
+                  'payment_visit_morning', 'payment_visit_1h', 'event_day_morning'));
+
 create or replace function public.app_push_due_day_notices(p_now timestamptz default now())
 returns table (
   kind text, reservation_id uuid, user_id uuid, event_title text, slot_label text,
