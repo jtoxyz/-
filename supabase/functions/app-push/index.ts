@@ -2,16 +2,21 @@
 //
 //   1. 新しく公開された企画 → 通知をオンにしている全端末へ
 //   2. 開始が近づいた予約(24時間前・1時間前) → その予約をした本人の端末へ
+//   3. 当日のお知らせ → その予約をした本人の端末へ
+//        支払いの受付時間(その日の朝8:00・1時間前。支払いがまだの予約だけ)、開催日の朝8:00
 //
 // 送るのは Firebase Cloud Messaging(FCM。無料・通数の上限なし)。iPhone も Android も FCM を通す。
 // 必要なシークレット(Supabase の Edge Functions → Secrets):
 //   FCM_SERVICE_ACCOUNT … Firebase のサービスアカウントの鍵(JSON をそのまま)。無ければ何もしないで終わる
 //   APP_PUSH_CRON_SECRET … pg_cron から呼ぶときの合言葉(16文字以上)。ヘッダー x-cron-secret で受け取る
-// 送る相手の選び方はデータベースの関数(app_push_due_new_events / app_push_due_reminders)。
+// 送る相手の選び方はデータベースの関数(app_push_due_new_events / app_push_due_reminders / app_push_due_day_notices)。
 // 個人情報(氏名・学籍番号)は通知に入れない。企画名と時刻だけ。
 import { createClient } from 'npm:@supabase/supabase-js@2.108.2';
+import { dayNoticeMessage } from './dayNotices.ts';
 
 const RESERVATION_ORIGIN = 'https://xn--0kq264i.xn--v8jk7cufve.jp'; // 予約.がっけんぽ.jp
+// 支払いの受付場所が空のときの既定の場所。src/lib/config.ts の PAYMENT_ROOM_LABEL と同じ値にしておく
+const DEFAULT_PAYMENT_PLACE = '学生会館3階';
 
 type ServiceAccount = { project_id: string; client_email: string; private_key: string };
 type Device = { token: string; platform: string };
@@ -93,7 +98,7 @@ Deno.serve(async (req) => {
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
   const accessToken = await googleAccessToken(sa);
   const gone = new Set<string>();
-  const stats = { newEvents: 0, reminders: 0, sent: 0, gone: 0, errors: 0 };
+  const stats = { newEvents: 0, reminders: 0, dayNotices: 0, sent: 0, gone: 0, errors: 0 };
 
   // 送った記録を先に入れる(入れられたときだけ送る。2つ同時に動いても2回送らない)
   async function claim(kind: string, refId: string): Promise<boolean> {
@@ -142,6 +147,20 @@ Deno.serve(async (req) => {
     const name = r.slot_label ? `${r.event_title}(${r.slot_label})` : r.event_title;
     const title = r.kind === 'reminder_1h' ? 'まもなく予約の時間です' : '予約した企画が近づいています';
     await sendTo(devices, title, `${name} は ${jstLabel(r.starts_at)} からです`, `${RESERVATION_ORIGIN}/my-tickets`);
+  }
+
+  // 3. 当日のお知らせ(支払いの受付日の朝・1時間前、開催日の朝)。種類ごとに別に数えるので、24時間前・1時間前と重なってもそれぞれ1回
+  const { data: dayNotices, error: dayErr } = await db.rpc('app_push_due_day_notices');
+  if (dayErr) throw dayErr;
+  for (const r of dayNotices ?? []) {
+    if (!(await claim(r.kind, r.reservation_id))) continue;
+    const { data: devices, error } = await db.from('app_push_devices').select('token, platform')
+      .eq('user_id', r.user_id).eq('notify_reminders', true).is('disabled_at', null);
+    if (error) throw error;
+    if (!devices?.length) continue;
+    stats.dayNotices++;
+    const m = dayNoticeMessage(r, DEFAULT_PAYMENT_PLACE);
+    await sendTo(devices, m.title, m.body, m.url);
   }
 
   if (gone.size) {
