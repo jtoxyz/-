@@ -8,7 +8,7 @@
 //      管理者も同じクライアントでログインしている(前は管理用のクライアントが別にあった)
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { appOAuthSupabase, supabase } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { appDeviceToken, isNativeApp } from '@/lib/nativeApp';
 import { runAppLogout, waitForValue } from '@/lib/appRelay';
 
@@ -40,7 +40,6 @@ export default function AppLogoutPage() {
         },
         signOuts: [
           () => supabase.auth.signOut({ scope: 'local' }),
-          () => appOAuthSupabase.auth.signOut({ scope: 'local' }),
         ],
       });
     })();

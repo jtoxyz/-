@@ -11,18 +11,17 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 /**
- * スマホアプリ（がっけんぽアプリ）の中でGoogleログインするときだけ使うクライアント。
- * Googleはアプリの中の画面でのログインを禁止しているので、ログインはスマホのブラウザで行い、
- * 戻ってきた「コード」をアプリの中でログイン状態に換える（PKCE。src/lib/nativeApp.ts）。
- * ここで得たログイン状態は、学生用クライアント（supabase）に setSession で移す。
+ * 前の版のアプリは、Googleログインをスマホのブラウザで行い、その途中のログイン状態を別の保存先
+ * （sb-committee-app-oauth）に置いていた。新しいアプリはアプリ自身がログインするので使わない。
+ * 古いログイン状態が端末に残らないように、開いたときに消しておく。
  */
-export const appOAuthSupabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    flowType: 'pkce',
-    storageKey: 'sb-committee-app-oauth',
-    detectSessionInUrl: false,
-  },
-});
+if (typeof window !== 'undefined') {
+  try {
+    window.localStorage.removeItem('sb-committee-app-oauth');
+  } catch {
+    // 保存先が使えないブラウザ（シークレットモードなど）では何もしない
+  }
+}
 
 /**
  * 管理画面のクライアント。

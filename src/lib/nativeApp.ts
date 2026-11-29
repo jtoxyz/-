@@ -1,8 +1,6 @@
 // スマホアプリ（がっけんぽアプリ。osu-gakkenpo/shic-portal の mobile/）の中で開かれているときの処理。
 // アプリは User-Agent の末尾に「GakkenpoApp/1」を付けている。ブラウザで開いたときは何もしない。
 
-export const APP_SCHEME = 'jp.gakkenpo.app';
-
 export function isNativeApp(): boolean {
   return typeof navigator !== 'undefined' && /GakkenpoApp\//.test(navigator.userAgent || '');
 }
@@ -18,7 +16,3 @@ export function appDeviceToken(): string | null {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
-/** ブラウザでのログインが終わったあと、アプリに戻ってこのアドレスを開かせるためのアドレス */
-export function appOpenUrl(httpsUrl: string): string {
-  return `${APP_SCHEME}://open?u=${encodeURIComponent(httpsUrl)}`;
-}
