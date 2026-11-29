@@ -14,6 +14,8 @@ import { AccessStatusContext } from '@/components/AccessStatusContext';
 function isExcludedPath(pathname: string): boolean {
   return (
     pathname === '/login' ||
+    // アプリのGoogleログインの戻り先（ログインの途中なので確認しない。src/app/auth/）
+    pathname.startsWith('/auth/') ||
     // アプリの1回のログイン・ログアウト・アカウント削除のリレーの途中（src/app/app-login・app-logout・app-delete-account）
     pathname === '/app-login' ||
     pathname === '/app-logout' ||

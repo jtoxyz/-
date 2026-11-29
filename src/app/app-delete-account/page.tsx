@@ -9,7 +9,7 @@
 // 通知の端末(app_push_devices)は、delete_my_account の中で消す。
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { supabase } from '@/lib/supabase';
+import { appOAuthSupabase, supabase } from '@/lib/supabase';
 import { isNativeApp } from '@/lib/nativeApp';
 import { runAppDeleteAccount, waitForValue } from '@/lib/appRelay';
 
@@ -47,6 +47,7 @@ export default function AppDeleteAccountPage() {
         },
         signOuts: [
           () => supabase.auth.signOut({ scope: 'local' }),
+          () => appOAuthSupabase.auth.signOut({ scope: 'local' }),
         ],
       });
     })();
