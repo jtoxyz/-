@@ -1,31 +1,33 @@
 -- =====================================================================
--- 管理者を「大学の Google アカウント」に付け替える SQL(切り替えの日に、手で1回だけ流す)
+-- 管理者の「大学の Google アカウント」を、管理者に足す SQL(アプリでも管理できるようにするとき、手で流す)
 -- =====================================================================
 --
 -- これは何か
---   前は、管理者はメールとパスワードの専用のアカウントで /admin/login に入っていた。
---   これからは、管理者も学生と同じ「大学の Google アカウント(@ge.osaka-sandai.ac.jp)」で入る。
+--   ウェブ版の管理画面(/admin/login)は、今までどおりメールとパスワードの専用のアカウントで入る
+--   (2026-11-30 あいきさんの決定。ウェブ版は今のまま)。
+--   がっけんぽアプリの中の管理画面は、学生と同じ「大学の Google アカウント(@ge.osaka-sandai.ac.jp)」で入る。
 --   管理者かどうかは admin_users という表に、その人のアカウントの番号(user_id)があるかで決まる。
---   なので、切り替えの日に admin_users の中身を「今の専用アカウント」から「その人の大学のアカウント」に付け替える。
+--   なので、アプリでも管理したい人は、その人の大学のアカウントを admin_users に「足す」。
+--   今の専用アカウントは外さない(ウェブ版で使い続けるため)。
 --
 -- これは migrations(supabase/migrations/)には入れない
---   人によって中身(誰をどのアドレスに付け替えるか)が違うので、毎回の作り直しで流すものではないため。
+--   人によって中身(誰をどのアドレスで足すか)が違うので、毎回の作り直しで流すものではないため。
 --
 -- 流す順番(必ずこの順に、1つずつ)
 --   ① いまの管理者の一覧を見る(読むだけ。何も変わらない)
---   準備:付け替えたい人に、大学の Google アカウントで予約サイトに1回ログインしてもらう
+--   準備:足したい人に、大学の Google アカウントで予約サイトに1回ログインしてもらう
 --         (ログインするまで、その人のアカウントの番号ができないため。②は、まだのアドレスがあると止まる)
---   ②③ ①の結果を見て「今の管理者 → その人の大学のアドレス」の対応表を書いてから流す
---   ④ もう一度一覧を見て、合っているか確かめる(読むだけ)
+--   ② ①の結果を見て「今の管理者 → その人の大学のアドレス」の対応表を書いてから流す
+--   ③ もう一度一覧を見て、合っているか確かめる(読むだけ)
+--   いつ流してもよい(足すだけなので、ウェブ版の管理画面は何も変わらない)。
 --
 -- 流す場所
---   Supabase のダッシュボード → SQL Editor。①・②③・④は、それぞれ別に選んで「Run」する。
+--   Supabase のダッシュボード → SQL Editor。①・②・③は、それぞれ別に選んで「Run」する。
 --   本番で流すのは、あいきさんが決めてから。
 --
 -- 変えないもの
---   - admin_action_logs(管理者の操作の記録)・各表の created_by などは書き換えない
---     (前の操作は、前の専用アカウントがしたものとして残す)。
---   - 前の専用アカウント自体(auth.users)は消さない(上の記録が指しているため)。admin_users から外すだけ。
+--   - 今の専用アカウント(メールとパスワード)は admin_users から外さない。auth.users も消さない。
+--   - admin_action_logs(管理者の操作の記録)・各表の created_by などは書き換えない。
 --   - アプリの審査用のアカウント(Gmail)には、管理者の権限を付けない(②で止まる)。
 
 
@@ -36,7 +38,7 @@
 --   user_id        … アカウントの番号
 --   email          … そのアカウントのメールアドレス
 --   provider       … ログインの方法(email = メールとパスワード、google = Google)
---   is_university  … 大学のアカウントか(true なら、もう付け替えなくてよい)
+--   is_university  … 大学のアカウントか(true なら、アプリでも入れる)
 --   last_sign_in_at… 最後にログインした日時(日本時間)
 select
   a.user_id,
@@ -51,12 +53,11 @@ order by u.email;
 
 
 -- =====================================================================
--- ②③ 付け替え(①の結果を見てから、対応表を書いて流す)
+-- ② 大学のアカウントを足す(①の結果を見てから、対応表を書いて流す)
 -- =====================================================================
 -- 書くところは「対応表」の values (...) だけ。1行に1人。
 --   1つ目:今の管理者のメールアドレス(①の email をそのまま写す)
 --   2つ目:その人の大学のアドレス(s○○○○○○@ge.osaka-sandai.ac.jp)
---          権限を外すだけで、付け替え先がない人は null と書く
 --
 -- 次のどれかに当てはまると、全部取り消しになって何も変わらない(エラーの文で理由が出る):
 --   - 対応表に「TODO」が残っている・1行もない
@@ -70,7 +71,7 @@ begin;
 
 create temp table admin_repoint (
   old_email text not null,
-  new_email text
+  new_email text not null
 ) on commit drop;
 
 -- ▼ 対応表(ここだけ書き換える)--------------------------------------
@@ -81,7 +82,7 @@ insert into admin_repoint (old_email, new_email) values
 do $$
 declare
   bad text;
-  remaining integer;
+  added integer;
 begin
   -- 書き忘れ
   if not exists (select 1 from admin_repoint) then
@@ -110,8 +111,7 @@ begin
   -- 2つ目:大学のアドレスか
   select string_agg(r.new_email, ', ') into bad
   from admin_repoint r
-  where r.new_email is not null
-    and lower(trim(r.new_email)) !~ '^[^@]+@ge\.osaka-sandai\.ac\.jp$';
+  where lower(trim(r.new_email)) !~ '^[^@]+@ge\.osaka-sandai\.ac\.jp$';
   if bad is not null then
     raise exception '大学のアドレス(@ge.osaka-sandai.ac.jp)ではありません: %', bad;
   end if;
@@ -131,8 +131,7 @@ begin
   -- 2つ目:もう予約サイトに Google でログインしたことがあるか(メールの確認が済んでいるか)
   select string_agg(r.new_email, ', ') into bad
   from admin_repoint r
-  where r.new_email is not null
-    and not exists (
+  where not exists (
       select 1
       from auth.users u
       join auth.identities i on i.user_id = u.id and i.provider = 'google'
@@ -143,30 +142,16 @@ begin
     raise exception 'まだ予約サイトに大学の Google アカウントでログインしていない人がいます(1回ログインしてもらってから流してください): %', bad;
   end if;
 
-  -- ② 大学のアカウントを管理者に足す
+  -- ② 大学のアカウント(Google でログインしたもの)を管理者に足す
   insert into public.admin_users (user_id)
   select distinct u.id
   from admin_repoint r
   join auth.users u on lower(u.email) = lower(trim(r.new_email))
-  where r.new_email is not null
+  where exists (select 1 from auth.identities i where i.user_id = u.id and i.provider = 'google')
   on conflict (user_id) do nothing;
+  get diagnostics added = row_count;
 
-  -- ③ 前の専用アカウントを管理者から外す(付け替え先と同じアカウントなら外さない)
-  delete from public.admin_users a
-  using auth.users u, admin_repoint r
-  where a.user_id = u.id
-    and lower(u.email) = lower(trim(r.old_email))
-    and lower(u.email) not in (
-      select lower(trim(x.new_email)) from admin_repoint x where x.new_email is not null
-    );
-
-  -- 管理者が1人もいなくなるなら、全部取り消す(だれも管理画面に入れなくなるため)
-  select count(*) into remaining from public.admin_users;
-  if remaining = 0 then
-    raise exception 'このまま進めると管理者が1人もいなくなります。取り消しました。';
-  end if;
-
-  raise notice '付け替えました。今の管理者は % 人です。④で確かめてください。', remaining;
+  raise notice '% 人を足しました(前から管理者だった人は数えません)。③で確かめてください。', added;
 end
 $$;
 
@@ -174,10 +159,10 @@ commit;
 
 
 -- =====================================================================
--- ④ 付け替えたあとの一覧(読むだけ。①と同じ)
+-- ③ 足したあとの一覧(読むだけ。①と同じ)
 -- =====================================================================
--- 全員の is_university が true で、provider が google になっていれば済み。
--- そのあと、付け替えた人に /admin/login から大学の Google アカウントで入れるか確かめてもらう。
+-- 足した人の大学のアドレス(is_university が true)の行が増えていて、前の専用アカウントの行も残っていれば済み。
+-- そのあと、足した人に、アプリの中の管理画面に大学の Google アカウントで入れるか確かめてもらう。
 select
   a.user_id,
   u.email,

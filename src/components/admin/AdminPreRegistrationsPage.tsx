@@ -7,7 +7,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import AdminNav from '@/components/AdminNav';
-import { supabase } from '@/lib/supabase';
+import { adminSupabase as supabase } from '@/lib/supabase';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 import { TriangleAlert, X } from 'lucide-react';
 

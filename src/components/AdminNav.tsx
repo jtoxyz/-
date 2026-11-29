@@ -18,7 +18,7 @@ import {
   ScanLine,
   Users,
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { adminSupabase as supabase } from '@/lib/supabase';
 import { isNativeApp } from '@/lib/nativeApp';
 import { logOutOfSite } from '@/lib/siteLogout';
 

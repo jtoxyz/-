@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
+import { adminSupabase as supabase } from '@/lib/supabase';
 import { User } from '@supabase/supabase-js';
 
 /**
- * 管理画面のページで使う。学生用と同じ supabase のログイン（大学のGoogleアカウント）で、
- * その人が admin_users にいるかを確かめる。ログインしていなければ・管理者でなければ /admin/login へ。
+ * 管理画面のページで使う。管理画面のログイン（adminSupabase。ウェブはメールとパスワード、
+ * アプリの中は大学のGoogleアカウント）で、その人が admin_users にいるかを確かめる。
+ * ログインしていなければ・管理者でなければ /admin/login へ。
  */
 export function useAdminAuth() {
   const router = useRouter();
@@ -56,7 +57,7 @@ export function useAdminAuth() {
         }
 
         if (!adminData) {
-          // ログイン状態は消さない（管理者も学生も同じ大学のGoogleアカウントでログインするので、
+          // ログイン状態は消さない（アプリの中では管理者も学生も同じ大学のGoogleアカウントでログインするので、
           // 消すと予約サイトからも抜けてしまう）。ログイン画面で「管理者権限がありません」と出して、
           // 管理者のアカウントでログインし直してもらう。
           console.warn('Unauthorized admin access attempt.');

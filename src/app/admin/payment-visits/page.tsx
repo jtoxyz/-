@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import AdminNav from '@/components/AdminNav';
 import { PAYMENT_ROOM_LABEL } from '@/lib/config';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
-import { supabase } from '@/lib/supabase';
+import { adminSupabase as supabase } from '@/lib/supabase';
 import { formatYen } from '@/lib/ticketOption';
 import { type PaymentVisitSlot, VISIT_SLOT_COLUMNS, formatVisitSlot, jstDateKey, visitSlotPlace } from '@/lib/paymentVisit';
 import { useLoadEffect } from '@/hooks/useLoadEffect';

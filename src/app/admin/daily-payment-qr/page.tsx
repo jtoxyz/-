@@ -5,7 +5,7 @@ import AdminNav from '@/components/AdminNav';
 import DailyPaymentQr from '@/components/payment/DailyPaymentQr';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
-import { supabase } from '@/lib/supabase';
+import { adminSupabase as supabase } from '@/lib/supabase';
 import { adminIssueDailyQr } from '@/lib/paymentQrRpc';
 
 type EventItem = { id: string; title: string };

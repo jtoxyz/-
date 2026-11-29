@@ -2,9 +2,9 @@
 
 import { useCallback, useState } from 'react';
 import Link from 'next/link';
-import { supabase } from '@/lib/supabase';
+import { adminSupabase as supabase } from '@/lib/supabase';
 import { PAYMENT_ROOM_LABEL } from '@/lib/config';
-import { type PaymentVisitSlot, VISIT_SLOT_COLUMNS, VISIT_WINDOW_OPTIONS, formatVisitSlot, jstDateKey, visitSlotPlace } from '@/lib/paymentVisit';
+import { type PaymentVisitSlot, fetchActiveAdminVisitSlots, VISIT_WINDOW_OPTIONS, formatVisitSlot, jstDateKey, visitSlotPlace } from '@/lib/paymentVisit';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 
 type Props = {
@@ -41,15 +41,9 @@ export default function PaymentVisitSettings({
   const [adding, setAdding] = useState(false);
 
   const loadSlots = useCallback(async () => {
-    const { data, error: fetchError } = await supabase
-      .from('payment_visit_slots')
-      .select(VISIT_SLOT_COLUMNS)
-      .eq('is_active', true)
-      .eq('review_only', false)
-      .gt('ends_at', new Date().toISOString())
-      .order('starts_at', { ascending: true });
+    const { data, error: fetchError } = await fetchActiveAdminVisitSlots(supabase);
     if (fetchError) setError(fetchError.message);
-    else setSlots((data as PaymentVisitSlot[]) || []);
+    else setSlots(data);
   }, []);
 
   useLoadEffect(() => {

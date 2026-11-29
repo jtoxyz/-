@@ -151,8 +151,10 @@ Deno.serve(async (req) => {
 
   // 3. 当日のお知らせ(支払いの受付日の朝・1時間前、開催日の朝)。種類ごとに別に数えるので、24時間前・1時間前と重なってもそれぞれ1回
   const { data: dayNotices, error: dayErr } = await db.rpc('app_push_due_day_notices');
-  if (dayErr) throw dayErr;
-  for (const r of dayNotices ?? []) {
+  // 当日のお知らせの関数(マイグレーション 20261128000300)がまだ無いときなどは、ここだけ飛ばす
+  // (上の 1・2 と、下の「使えなくなった端末の片付け」は止めない)
+  if (dayErr) console.error('当日のお知らせを読めませんでした', dayErr);
+  for (const r of dayErr ? [] : dayNotices ?? []) {
     if (!(await claim(r.kind, r.reservation_id))) continue;
     const { data: devices, error } = await db.from('app_push_devices').select('token, platform')
       .eq('user_id', r.user_id).eq('notify_reminders', true).is('disabled_at', null);

@@ -8,7 +8,7 @@ import { useAdminAuth } from '@/hooks/useAdminAuth';
 import AdminNav from '@/components/AdminNav';
 import EventPreviewModal from '@/components/EventPreviewModal';
 import FormatToolbar from '@/components/admin/FormatToolbar';
-import { supabase } from '@/lib/supabase';
+import { adminSupabase as supabase } from '@/lib/supabase';
 import PaymentVisitSettings from '@/components/admin/PaymentVisitSettings';
 import { applySlotTimingChange } from '@/lib/slotTiming';
 import { formatJstShort, jstDateTimeToIso, jstLocalToIso } from '@/lib/jst';

@@ -1,3 +1,4 @@
+import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import { PAYMENT_ROOM_LABEL } from '@/lib/config';
 
@@ -71,16 +72,39 @@ export function visitWindowNotice(windowDays: number | null | undefined): string
   return `選べるのは今日から${next}までの日時です（土日祝など受付のない日は数えません）。`;
 }
 
-/** 予約で選べる来室枠（有効・終了前・選択範囲内）を開始順に取得する */
+/** 列がない（マイグレーション前の DB）ときの PostgreSQL のエラーの番号 */
+const UNDEFINED_COLUMN = '42703';
+
+/**
+ * 有効で終わっていない来室枠を開始順に読む。審査用の枠（review_only）は入れない。
+ * review_only の列がまだ無い DB（マイグレーション 20261128000500 の前）では、その条件を外して読み直す
+ * （審査用の枠もまだ無いので、それで同じ結果になる）。
+ */
+async function fetchActiveVisitSlots(client: SupabaseClient): Promise<{ data: PaymentVisitSlot[]; error: PostgrestError | null }> {
+  const query = (withoutReviewOnly: boolean) => {
+    let q = client
+      .from('payment_visit_slots')
+      .select(VISIT_SLOT_COLUMNS)
+      .eq('is_active', true)
+      .gt('ends_at', new Date().toISOString());
+    if (withoutReviewOnly) q = q.eq('review_only', false);
+    return q.order('starts_at', { ascending: true });
+  };
+  let result = await query(true);
+  if (result.error?.code === UNDEFINED_COLUMN) result = await query(false);
+  return { data: (result.data as PaymentVisitSlot[] | null) || [], error: result.error };
+}
+
+/** 管理画面で選ぶ来室枠（有効・終了前。審査用の枠は出さない）。client は管理画面のクライアント（adminSupabase） */
+export function fetchActiveAdminVisitSlots(client: SupabaseClient) {
+  return fetchActiveVisitSlots(client);
+}
+
+/** 予約で選べる来室枠（有効・終了前・選択範囲内。審査用の枠は出さない）を開始順に取得する */
 export async function fetchSelectableVisitSlots(windowDays: number | null = null): Promise<PaymentVisitSlot[]> {
-  const { data, error } = await supabase
-    .from('payment_visit_slots')
-    .select(VISIT_SLOT_COLUMNS)
-    .eq('is_active', true)
-    .gt('ends_at', new Date().toISOString())
-    .order('starts_at', { ascending: true });
+  const { data, error } = await fetchActiveVisitSlots(supabase);
   if (error) throw error;
-  return filterVisitSlotsByWindow((data as PaymentVisitSlot[]) || [], windowDays);
+  return filterVisitSlotsByWindow(data, windowDays);
 }
 
 /** 自分の予約に紐づく来室枠を reservation_id ごとに取得する */

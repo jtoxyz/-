@@ -161,7 +161,9 @@ as $function$
   select u.*
     from public.get_event_slots_unfiltered(p_event_id) u
    where not exists (select 1 from public.events e where e.id = p_event_id and e.review_only)
-      or public.can_see_review_only_events();
+      or public.can_see_review_only_events()
+   -- 元の関数(20261007000100)と同じ並び(sort_order → 開始時刻。元の3つ目の created_at は返す列に無いので id)
+   order by u.sort_order, u.starts_at, u.id;
 $function$;
 
 revoke all on function public.get_event_slots(uuid) from public;

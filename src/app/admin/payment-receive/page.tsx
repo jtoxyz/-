@@ -5,7 +5,7 @@ import AdminNav from '@/components/AdminNav';
 import PaymentReceiveDesk from '@/components/payment/PaymentReceiveDesk';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
-import { supabase } from '@/lib/supabase';
+import { adminSupabase as supabase } from '@/lib/supabase';
 
 type EventRow = { id: string; title: string; payment_confirm_mode?: string | null };
 

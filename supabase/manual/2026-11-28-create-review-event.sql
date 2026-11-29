@@ -8,11 +8,13 @@
 -- この企画は review_only = true なので、審査用のアカウントと管理者にしか見えません。
 -- 普通の学生・ログインしていない人の一覧・企画のページ・予約には出ません。通知も送りません。
 --
--- 日付は、流した時点から見た「これから」で入れます(流した日の翌日から2週間ぶんの受付枠など)。
+-- 日付は、流した時点から見た「これから」で入れます(1週間後の開催枠など)。
 -- 審査が長引いて日付が過ぎたら、いちど消して、もう一度流してください(消し方は一番下)。
 -- 2回流しても、企画は重ねて作りません(すでにあれば何もしません)。
--- 支払いの受付枠(payment_visit_slots)は全企画共通ですが、review_only = true にしてあるので、
--- 審査用のアカウントと管理者にしか見えません(ほかの企画の受付枠には影響しません)。
+-- この企画は支払いなし(payment_required = false)にしてあります。
+--   支払いありにすると、審査の人が支払いに来ないまま期限が過ぎて予約が取り消され、
+--   「支払いに来なかった回数」が増えて、審査用のアカウントが自動でブラックリストに入ってしまうため。
+--   審査メモにも「この企画は支払いなしです」と書いておく。
 -- =====================================================================
 begin;
 
@@ -20,10 +22,8 @@ do $$
 declare
   v_title constant text := '審査用テスト企画(一般の方には表示されません)';
   v_event uuid;
-  v_today date := (now() at time zone 'Asia/Tokyo')::date;
   v_slot_start timestamptz := (((now() at time zone 'Asia/Tokyo')::date + 7)::timestamp + time '13:00') at time zone 'Asia/Tokyo';
   v_slot_end   timestamptz := (((now() at time zone 'Asia/Tokyo')::date + 7)::timestamp + time '15:00') at time zone 'Asia/Tokyo';
-  d integer;
 begin
   if exists (select 1 from public.events where title = v_title) then
     raise notice 'すでに「%」があるので、何もしません。作り直すときは、一番下の消し方を先に流してください。', v_title;
@@ -46,7 +46,7 @@ begin
     now() - interval '1 day', now() + interval '60 days',
     true, true, true, true,
     'single',
-    true, true, 14,
+    false, false, null,
     true
   ) returning id into v_event;
 
@@ -67,20 +67,6 @@ begin
     true, 0
   );
 
-  -- 支払いの受付枠(あしたから14日のうち月〜金だけ、12:00〜12:30 日本時間。審査用のアカウントと管理者にだけ見える)
-  for d in 1..14 loop
-    -- 土日は作らない(まわりへの影響を小さくするため。isodow: 月=1 … 日=7)
-    continue when extract(isodow from (v_today + d)) >= 6;
-    insert into public.payment_visit_slots (starts_at, ends_at, note, is_active, review_only)
-    values (
-      ((v_today + d)::timestamp + time '12:00') at time zone 'Asia/Tokyo',
-      ((v_today + d)::timestamp + time '12:30') at time zone 'Asia/Tokyo',
-      '審査用の受付枠',
-      true,
-      true
-    );
-  end loop;
-
   raise notice '審査用のテスト企画を作りました(id = %)', v_event;
 end $$;
 
@@ -92,5 +78,5 @@ commit;
 -- begin;
 --   delete from public.reservations where event_id in (select id from public.events where title = '審査用テスト企画(一般の方には表示されません)');
 --   delete from public.events where title = '審査用テスト企画(一般の方には表示されません)';
---   delete from public.payment_visit_slots where review_only;
+--   delete from public.payment_visit_slots where review_only;  -- 前の版のこの SQL で作った受付枠が残っていれば
 -- commit;

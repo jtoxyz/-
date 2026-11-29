@@ -80,17 +80,25 @@ Redirect URLs に `http://localhost:3000/**` を追加してください。
 - 本番DBを変更したときは、同じ内容のマイグレーションを必ず `supabase/migrations/` に追加します。
 
 ### 管理者アカウントの追加
-管理者も、学生と同じ大学のGoogleアカウント（`@ge.osaka-sandai.ac.jp`）でログインします（メールとパスワードのログインはありません）。
-1. 管理者にする人に、大学のGoogleアカウントで予約サイトに1回ログインしてもらいます。
+ウェブ版の管理画面は、今までどおりメールとパスワードでログインします（2026-11-30 あいきさんの決定）。
+1. Supabase の Authentication → Users でユーザーを作成します（メールとパスワード）。
+2. SQL Editor で権限を付与します。
+   ```sql
+   insert into admin_users (user_id) values ('作成したユーザーのUUID');
+   ```
+3. `/admin/login` からメールとパスワードでログインします。
+
+がっけんぽアプリの中の管理画面は、大学のGoogleアカウント（`@ge.osaka-sandai.ac.jp`）でログインします。
+アプリでも管理したい人は、その人の大学のGoogleアカウントも admin_users に**足して**ください（パスワードのアカウントは消しません）。
+1. その人に、大学のGoogleアカウントで予約サイトに1回ログインしてもらいます。
 2. SQL Editor で権限を付与します。
    ```sql
    insert into admin_users (user_id)
    select id from auth.users where lower(email) = lower('s00x000@ge.osaka-sandai.ac.jp');
    ```
-3. `/admin/login` の「大学のGoogleアカウントでログイン」から入ります。admin_users にいないアカウントは「このアカウントには管理者権限がありません。」と出て入れません。
+   まとめて足すときは [supabase/manual/2026-11-28-repoint-admin-users.sql](supabase/manual/2026-11-28-repoint-admin-users.sql) を使います（ファイルの中の順番どおりに手で流す）。
 
 アプリの審査用のアカウント（Gmail）には管理者の権限を付けないでください。
-前の専用アカウント（メールとパスワード）から付け替えるときは、[supabase/manual/2026-11-28-repoint-admin-users.sql](supabase/manual/2026-11-28-repoint-admin-users.sql) を使います（ファイルの中の順番どおりに手で流す）。
 
 ## デプロイ
 

@@ -4,8 +4,8 @@ import { useMemo, useState } from 'react';
 import { Save, Search, TicketPlus, UserRoundCog, X } from 'lucide-react';
 import AdminNav from '@/components/AdminNav';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
-import { supabase } from '@/lib/supabase';
-import { type PaymentVisitSlot, VISIT_SLOT_COLUMNS, formatVisitSlot, jstDateKey } from '@/lib/paymentVisit';
+import { adminSupabase as supabase } from '@/lib/supabase';
+import { type PaymentVisitSlot, fetchActiveAdminVisitSlots, formatVisitSlot, jstDateKey } from '@/lib/paymentVisit';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 
 type UserProfileRow = {
@@ -145,7 +145,7 @@ export default function AdminUsersPage() {
     setAddNote('');
     const [{ data: eventData, error: eventError }, { data: visitData }] = await Promise.all([
       supabase.from('events').select('id,title,payment_required').order('created_at', { ascending: false }),
-      supabase.from('payment_visit_slots').select(VISIT_SLOT_COLUMNS).eq('is_active', true).eq('review_only', false).gt('ends_at', new Date().toISOString()).order('starts_at', { ascending: true }),
+      fetchActiveAdminVisitSlots(supabase),
     ]);
     if (eventError) {
       setAddError(eventError.message);
@@ -153,7 +153,7 @@ export default function AdminUsersPage() {
     }
     const list = (eventData as EventOption[] | null) || [];
     setEvents(list);
-    setVisitSlots((visitData as PaymentVisitSlot[] | null) || []);
+    setVisitSlots(visitData);
     const firstId = list[0]?.id || '';
     setAddEventId(firstId);
     await loadSlots(firstId);

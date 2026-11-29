@@ -5,13 +5,13 @@ import Link from 'next/link';
 import { BarChart3, CalendarDays, Ticket, ClipboardCopy, Download, GraduationCap, Mail, Trash2, TriangleAlert, UserRound, X } from 'lucide-react';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import AdminNav from '@/components/AdminNav';
-import { supabase } from '@/lib/supabase';
+import { adminSupabase as supabase } from '@/lib/supabase';
 import { type SurveyAnswers, type SurveyQuestion, type SurveyQuestionSummary, formatSurveyAnswer, summarizeSurvey } from '@/lib/survey';
 import { PAYMENT_LABEL, facultyGradeSheet, formatDateTime, reservationListSheet, summaryNote, surveyStatsSheet, totalsSheet } from '@/lib/reservationExport';
 import { type XlsxSheet, downloadXlsx } from '@/lib/xlsx';
 import { formatTicketOption } from '@/lib/ticketOption';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
-import { type PaymentVisitSlot, VISIT_SLOT_COLUMNS, formatVisitSlot, visitSlotPlace } from '@/lib/paymentVisit';
+import { type PaymentVisitSlot, VISIT_SLOT_COLUMNS, fetchActiveAdminVisitSlots, formatVisitSlot, visitSlotPlace } from '@/lib/paymentVisit';
 
 interface ReservationItem {
   id: string;
@@ -125,15 +125,9 @@ export default function AdminReservationsPage({ id }: { id: string }) {
       if (slotsError) throw slotsError;
       setSlots((slotsData as AdminEventSlot[]) || []);
 
-      const { data: visitData, error: visitError } = await supabase
-        .from('payment_visit_slots')
-        .select(VISIT_SLOT_COLUMNS)
-        .eq('is_active', true)
-        .eq('review_only', false)
-        .gt('ends_at', new Date().toISOString())
-        .order('starts_at', { ascending: true });
+      const { data: visitData, error: visitError } = await fetchActiveAdminVisitSlots(supabase);
       if (visitError) console.error(visitError);
-      setVisitSlots((visitData as PaymentVisitSlot[]) || []);
+      setVisitSlots(visitData);
     } catch (err) {
       console.error(err);
       setError(err instanceof Error ? err.message : 'データの読み込みに失敗しました。');
