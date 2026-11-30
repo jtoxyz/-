@@ -17,6 +17,7 @@ import PcBlockedTicket from '@/components/PcBlockedTicket';
 import SmartphoneOnlyNotice from '@/components/SmartphoneOnlyNotice';
 import { useIsPcDevice } from '@/hooks/useIsPcDevice';
 import { fetchIsStaffOrAdmin } from '@/lib/staffStatus';
+import TicketUseQr from '@/components/TicketUseQr';
 
 type TicketDetails = {
   reservation_id: string;
@@ -51,7 +52,13 @@ type TicketDetails = {
   ticket_option_price_yen?: number | null;
   /** 受付・受取をスマホだけに限る企画か（DB反映前は返らないので任意） */
   smartphone_only_ticket?: boolean | null;
+  public_token?: string | null;
+  /** 受取の確認方式。staff のときは係が受取QRを読む（DB反映前は返らないので任意） */
+  ticket_use_confirm_mode?: 'student' | 'staff' | null;
 };
+
+// 係が読む方式で受取QRを出している間、使用済みになったかを確かめる間隔
+const STAFF_USE_POLL_MS = 2500;
 
 function formatRemaining(ms: number): string {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
@@ -146,6 +153,37 @@ export default function MyTicketPage() {
     const id = setInterval(() => void loadTicket(reservationId), 30_000);
     return () => clearInterval(id);
   }, [reservationId, ticket?.status, ticket?.payment_status, loadTicket]);
+
+  // 係が受取QRを読む方式では、読まれたらすぐ「使用しました」に切り替えるため、短い間隔で状態を確かめる。
+  // 通信の一時的な失敗ではエラーを出さず、次の確認を待つ。
+  const staffConfirm = ticket?.ticket_use_confirm_mode === 'staff';
+  const waitingForStaff = Boolean(
+    reservationId && staffConfirm && ticket?.status === 'reserved'
+    && ticket.payment_status !== 'pending' && ticket.payment_status !== 'expired',
+  );
+  useEffect(() => {
+    if (!waitingForStaff || !reservationId) return;
+    let stopped = false;
+    const refresh = async () => {
+      if (stopped || document.visibilityState !== 'visible') return;
+      const { data, error: rpcError } = await supabase.rpc('get_my_ticket', { p_reservation_id: reservationId });
+      if (stopped || rpcError || !Array.isArray(data) || data.length === 0) return;
+      const next = data[0] as TicketDetails;
+      if (next.status === 'used') {
+        try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
+        setNowTick(Date.now());
+      }
+      setTicket(next);
+    };
+    const id = setInterval(() => void refresh(), STAFF_USE_POLL_MS);
+    const onVisible = () => void refresh();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [waitingForStaff, reservationId]);
 
   // スマホ限定の企画では、一般の学生がPCで開いたときにチケットと「使用する」を出さない（スタッフ・管理者は除く）
   const smartphoneOnly = ticket?.smartphone_only_ticket === true;
@@ -265,7 +303,7 @@ export default function MyTicketPage() {
                 <div style={{ height: '100%', width: `${Math.min(100, (ticketReveal.remainingMs / (ticket.ticket_reveal_minutes * 60_000)) * 100)}%`, background: 'var(--color-success)', transition: 'width 1s linear' }} />
               </div>
               <div style={{ marginTop: 10, fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                この画面を受付のスタッフに見せてください
+                {staffConfirm ? '受取が完了しました。商品を受け取ってください' : 'この画面を受付のスタッフに見せてください'}
               </div>
             </div>
           )}
@@ -278,7 +316,15 @@ export default function MyTicketPage() {
               <div style={{ marginTop: 4, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>受付確認用の表示時間は終了しました</div>
             </div>
           )}
-          {ticket.status === 'reserved' && (
+          {ticket.status === 'reserved' && staffConfirm && ticket.public_token && waitingForStaff && (
+            <TicketUseQr publicToken={ticket.public_token} note={blockReason} />
+          )}
+          {ticket.status === 'reserved' && staffConfirm && !waitingForStaff && (
+            <div style={{ marginTop: 16, textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: 1.7 }}>
+              支払いが確認されると、ここに受取QRが表示されます。
+            </div>
+          )}
+          {ticket.status === 'reserved' && !staffConfirm && (
             <div style={{ marginTop: 16, textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: 1.7 }}>
               受付でスタッフの前で「このチケットを使用する」を押してください。
               <br />押すと「使用しました」が{ticket.ticket_reveal_minutes}分間表示されます。
@@ -339,7 +385,7 @@ export default function MyTicketPage() {
           )}
           {ticket.use_starts_at && <div style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--text-secondary)', marginBottom: 14 }}><Clock3 size={17} aria-hidden="true" />使用可能：{formatAccountDate(ticket.use_starts_at)} 〜 {formatAccountDate(ticket.use_ends_at)}</div>}
 
-          {ticket.status === 'reserved' && !pcBlocked && (
+          {ticket.status === 'reserved' && !pcBlocked && !staffConfirm && (
             <>
               <button type="button" className="btn btn-primary" onClick={handleUse} disabled={!useAllowed || usingTicket} style={{ width: '100%' }} aria-describedby={blockReason ? 'use-block-reason' : undefined}>
                 {usingTicket ? '処理中...' : useAllowed ? 'このチケットを使用する' : '現在は使用できません'}

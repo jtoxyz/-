@@ -6,6 +6,7 @@ import type {
   ReceiveResult,
   UndoResult,
 } from '@/lib/staffPaymentScan';
+import type { StaffUseResult, TicketUseConfirmMode, TicketUseSummary } from '@/lib/staffTicketUse';
 
 /** 受付（スタッフ確認方式）の支払いRPC。失敗は例外にせず error 文字列で返す */
 export type RpcResult<T> = { data: T; error: null } | { data: null; error: string };
@@ -47,6 +48,38 @@ export async function getPaymentConfirmModes(
     const modes: Record<string, PaymentConfirmMode> = {};
     for (const row of data as { event_id: string; payment_confirm_mode: PaymentConfirmMode }[]) {
       modes[row.event_id] = row.payment_confirm_mode;
+    }
+    return modes;
+  } catch {
+    return {};
+  }
+}
+
+// ---- 受取受付（係が予約者のQRを読んで使用済みにする方式） ----
+
+export const staffUseTicket = (client: SupabaseClient, eventId: string | null, query: string) =>
+  call<StaffUseResult>(client, 'staff_use_ticket', { p_event_id: eventId, p_query: query });
+
+export const staffUndoTicketUse = (client: SupabaseClient, reservationId: string) =>
+  call<{ reservation_id: string; student_name: string | null }>(client, 'staff_undo_ticket_use', {
+    p_reservation_id: reservationId,
+  });
+
+export const getTicketUseSummary = (client: SupabaseClient, eventId: string) =>
+  call<TicketUseSummary>(client, 'staff_get_ticket_use_summary', { p_event_id: eventId });
+
+/** 企画ごとの受取方式。エラー時・RPCがない時は {}（呼び出し側は無い企画を 'student' とみなす） */
+export async function getTicketUseModes(
+  client: SupabaseClient,
+  eventIds: string[],
+): Promise<Record<string, TicketUseConfirmMode>> {
+  if (eventIds.length === 0) return {};
+  try {
+    const { data, error } = await client.rpc('get_event_ticket_use_modes', { p_event_ids: eventIds });
+    if (error || !Array.isArray(data)) return {};
+    const modes: Record<string, TicketUseConfirmMode> = {};
+    for (const row of data as { event_id: string; ticket_use_confirm_mode: TicketUseConfirmMode }[]) {
+      modes[row.event_id] = row.ticket_use_confirm_mode;
     }
     return modes;
   } catch {
