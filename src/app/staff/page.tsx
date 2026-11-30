@@ -2,16 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { BadgeCheck, ChartColumn, DoorOpen, LogIn, PackageCheck, QrCode, RefreshCw, ScanLine, TriangleAlert } from 'lucide-react';
-import DailyPaymentQr from '@/components/payment/DailyPaymentQr';
-import DynamicPaymentQr from '@/components/payment/DynamicPaymentQr';
+import { BadgeCheck, ChartColumn, DoorOpen, LogIn, PackageCheck, RefreshCw, ScanLine, TriangleAlert } from 'lucide-react';
 import PaymentReceiveDesk from '@/components/payment/PaymentReceiveDesk';
 import TicketUseDesk from '@/components/payment/TicketUseDesk';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 import { useQueryParam } from '@/hooks/useQueryParam';
 import { formatJstDateTime } from '@/lib/jst';
 import { formatVisitSlot, visitSlotPlace } from '@/lib/paymentVisit';
-import { reissueLaneQr, staffDailyQr, staffLaneQr } from '@/lib/paymentQrRpc';
 import { supabase } from '@/lib/supabase';
 import { findPaymentTarget, getPaymentConfirmModes, getTicketUseModes, staffUseTicket } from '@/lib/staffPaymentRpc';
 import type { PaymentConfirmMode } from '@/lib/staffPaymentScan';
@@ -55,11 +52,8 @@ type Access =
   | { status: 'error'; message: string }
   | { status: 'ok'; name: string | null; isAdmin: boolean; events: StaffEvent[] };
 
-type Tab = 'stats' | 'dynamic' | 'daily' | 'receive' | 'use';
+type Tab = 'stats' | 'receive' | 'use';
 
-const fetchLaneQr = staffLaneQr(supabase);
-const reissueQr = reissueLaneQr(supabase);
-const fetchDailyQr = staffDailyQr(supabase);
 const STATS_REFRESH_MS = 30_000;
 
 const n = (value: number | string | null | undefined) => Number(value ?? 0);
@@ -164,7 +158,7 @@ export default function StaffPage() {
         <BadgeCheck size={44} aria-hidden="true" style={{ color: 'var(--color-primary)', marginBottom: 10 }} />
         <h1 style={{ fontSize: '1.5rem', marginBottom: 8 }}>スタッフ用画面</h1>
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 20 }}>
-          自治会などの担当スタッフが、支払いQRの表示と受付状況の確認に使います。登録された大学Googleアカウントでログインしてください。
+          自治会などの担当スタッフが、支払い受付・受取受付と受付状況の確認に使います。登録された大学Googleアカウントでログインしてください。
         </p>
         <Link href={login} className="btn btn-primary"><LogIn size={18} aria-hidden="true" />ログインする</Link>
       </div>
@@ -194,8 +188,6 @@ export default function StaffPage() {
     { id: 'stats', label: '受付状況', icon: ChartColumn, enabled: true },
     { id: 'use', label: '受取受付', icon: PackageCheck, enabled: useModes[event?.id ?? ''] === 'staff' },
     { id: 'receive', label: '支払い受付', icon: ScanLine, enabled: Boolean(event?.payment_required) && isStaffMode },
-    { id: 'dynamic', label: '動的QR', icon: QrCode, enabled: Boolean(event?.payment_required) && !isStaffMode },
-    { id: 'daily', label: '1日QR', icon: QrCode, enabled: Boolean(event?.payment_required) && !isStaffMode },
   ];
   const activeTab = tabs.find((t) => t.id === tab && t.enabled) ? tab : 'stats';
   const hasReceiveTab = tabs.some((t) => (t.id === 'receive' || t.id === 'use') && t.enabled);
@@ -208,7 +200,7 @@ export default function StaffPage() {
           <h1 style={{ fontSize: '1.5rem' }}>スタッフ用画面</h1>
         </div>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', lineHeight: 1.7 }}>
-          {access.name ? `${access.name}さん、` : ''}担当している企画の支払いQRと受付状況を確認できます。企画の設定は表示されません。{hasReceiveTab ? '支払い受付・受取受付では、読み取った予約者の氏名・学籍番号が表示されます。' : '予約者の個人情報は表示されません。'}
+          {access.name ? `${access.name}さん、` : ''}担当している企画の支払い受付・受取受付と受付状況の確認ができます。企画の設定は表示されません。{hasReceiveTab ? '支払い受付・受取受付では、読み取った予約者の氏名・学籍番号が表示されます。' : '予約者の個人情報は表示されません。'}
         </p>
 
         {access.events.length === 0 ? (
@@ -261,21 +253,6 @@ export default function StaffPage() {
               <>
                 <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>支払い受付</h2>
                 <PaymentReceiveDesk key={event.id} client={supabase} eventId={event.id} isAdmin={false} initialQuery={pendingQuery} />
-              </>
-            )}
-            {activeTab === 'dynamic' && (
-              <>
-                <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>動的支払いQR</h2>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: 1.7, marginBottom: 12 }}>
-                  このスマホ・タブレット専用の一回限りのQRです。学生が読み取ると、この端末だけ次のQRに切り替わります。複数の端末で同時に開けます。
-                </p>
-                <DynamicPaymentQr eventId={event.id} fetchQr={fetchLaneQr} reissueQr={reissueQr} />
-              </>
-            )}
-            {activeTab === 'daily' && (
-              <>
-                <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>1日支払いQR</h2>
-                <DailyPaymentQr eventId={event.id} eventTitle={event.title} mode="staff" issue={fetchDailyQr} />
               </>
             )}
           </div>
