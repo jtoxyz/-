@@ -9,7 +9,7 @@ echo 'begin;'
 if [ "${1:-}" = "--with-migrations" ]; then
   # 接頭辞（タイムスタンプ）は本番のバージョンに付け替えられるので、サフィックスで探す
   count=0
-  for suffix in _staff_confirmed_payment_schema.sql _staff_payment_rpcs.sql _admin_payment_receipts.sql; do
+  for suffix in _staff_confirmed_payment_schema.sql _staff_payment_rpcs.sql _admin_payment_receipts.sql _staff_confirmed_ticket_use.sql; do
     matches=("$root"/supabase/migrations/*"$suffix")
     if [ ! -e "${matches[0]}" ]; then
       echo "ERROR: マイグレーションが見つかりません: *$suffix" >&2

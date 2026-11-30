@@ -1,0 +1,72 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { staffTicketUseQrUrl, ticketUseViewFromResult, type StaffUseResult } from './staffTicketUse.ts'
+
+const time = (iso: string | null) => (iso ? iso.slice(11, 16) : '')
+
+const base = {
+  event_id: 'e1',
+  event_title: 'マグロ企画',
+  reservation_id: 'r1',
+  student_name: '山田太郎',
+  student_number: '25A001',
+  ticket_option_label: 'アンケート回答',
+  slot_label: '12/2',
+  use_starts_at: '2026-12-02T12:10:00+09:00',
+  use_ends_at: '2026-12-02T15:00:00+09:00',
+}
+
+test('受取QRのURLは /staff?u= にトークンを入れる', () => {
+  assert.equal(
+    staffTicketUseQrUrl('https://example.com', 'f0000001-0000-4000-8000-000000000000'),
+    'https://example.com/staff?u=f0000001-0000-4000-8000-000000000000',
+  )
+})
+
+test('今使用済みにしたときだけ緑で「渡してください」', () => {
+  const v = ticketUseViewFromResult({ ...base, status: 'used_now', used_at: '2026-12-02T12:15:00+09:00' }, time)
+  assert.equal(v.tone, 'success')
+  assert.match(v.headline, /渡してください/)
+  assert.equal(v.studentName, '山田太郎')
+  assert.equal(v.optionLabel, 'アンケート回答')
+  assert.equal(v.reservationId, 'r1')
+})
+
+test('使用済みは赤で、誰がいつ受け付けたかを出す', () => {
+  const r = (over: Partial<Extract<StaffUseResult, { status: 'already_used' }>>): StaffUseResult => ({
+    ...base,
+    status: 'already_used',
+    used_at: '2026-12-02T12:20:00+09:00',
+    used_by_me: false,
+    used_by_self: false,
+    used_by_name: null,
+    ...over,
+  })
+  assert.equal(ticketUseViewFromResult(r({}), time).tone, 'danger')
+  assert.match(ticketUseViewFromResult(r({}), time).headline, /渡さないで/)
+  assert.equal(ticketUseViewFromResult(r({ used_by_me: true }), time).detail, '12:20 にあなたが受付済み')
+  assert.equal(ticketUseViewFromResult(r({ used_by_self: true }), time).detail, '12:20 に本人がボタンで使用済み')
+  assert.equal(ticketUseViewFromResult(r({ used_by_name: '係A' }), time).detail, '12:20 に係Aさんが受付済み')
+  assert.equal(ticketUseViewFromResult(r({ used_at: null }), time).detail, '時刻不明 に使用済み')
+})
+
+test('渡してはいけない結果はすべて赤か黄', () => {
+  const cases: StaffUseResult[] = [
+    { status: 'not_found' },
+    { status: 'other_event', event_id: 'e2', event_title: '別企画' },
+    { ...base, status: 'unpaid', payment_status: 'pending' },
+    { ...base, status: 'unpaid', payment_status: 'expired' },
+    { ...base, status: 'cancelled' },
+    { ...base, status: 'blocked' },
+    { ...base, status: 'not_ready' },
+    { ...base, status: 'not_yet' },
+    { ...base, status: 'ended' },
+  ]
+  for (const c of cases) {
+    const v = ticketUseViewFromResult(c, time)
+    assert.notEqual(v.tone, 'success', c.status)
+    assert.ok(v.headline.length > 0)
+  }
+  assert.match(ticketUseViewFromResult({ ...base, status: 'not_yet' }, time).detail ?? '', /12:10 から/)
+  assert.match(ticketUseViewFromResult({ status: 'other_event', event_id: 'e2', event_title: '別企画' }, time).detail ?? '', /別企画/)
+})
