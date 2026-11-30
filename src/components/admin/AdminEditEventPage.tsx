@@ -1473,7 +1473,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
                       onChange={() => setPaymentConfirmMode('student_scan')}
                       disabled={saving}
                     />
-                    学生がQRを読む（今まで）
+                    学生が受付のQRを読む（旧方式）
                   </label>
                   <label className="form-checkbox-label">
                     <input
@@ -1484,7 +1484,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
                       onChange={() => setPaymentConfirmMode('staff')}
                       disabled={saving}
                     />
-                    受付の係が確認する（係が学生のQRをスキャナーで読む）
+                    受付の係が確認する（係が学生のQRを読む・標準）
                   </label>
                 </div>
               </div>
