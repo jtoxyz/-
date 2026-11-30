@@ -65,7 +65,12 @@ export type TicketUseView = {
  * 読み取り結果を係向けの表示にする。time は日本時間の「HH:mm」に直す関数（呼び出し側で渡す）。
  * 「渡してよい」は used_now のときだけ。
  */
-export function ticketUseViewFromResult(result: StaffUseResult, time: (iso: string | null) => string): TicketUseView {
+export function ticketUseViewFromResult(
+  result: StaffUseResult,
+  time: (iso: string | null) => string,
+  /** 日付つきの表示（例「12/3(木) 12:10」）。受取日が違う券の案内に使う。省略時は time */
+  dateTime: (iso: string | null) => string = time,
+): TicketUseView {
   const empty = { studentName: null, studentNumber: null, optionLabel: null, reservationId: null }
   switch (result.status) {
     case 'not_found':
@@ -109,13 +114,26 @@ export function ticketUseViewFromResult(result: StaffUseResult, time: (iso: stri
     case 'not_ready':
       return { tone: 'warning', headline: '受取はまだ始まっていません', detail: '管理画面で受取（チケットの使用）が停止・未開始になっています', ...person }
     case 'not_yet':
+      // 別の日の券（例：2日目の券を1日目に持ってきた）もここに入る。使用済みにはしていないので、その日にまた来れば受け取れる
       return {
-        tone: 'warning',
-        headline: '受取時間の前です',
-        detail: result.use_starts_at ? `${time(result.use_starts_at)} から受け取れます` : null,
+        tone: 'danger',
+        headline: 'まだ受取時間ではありません　渡さないでください',
+        detail: [
+          result.slot_label ? `「${result.slot_label}」の券です。` : '',
+          result.use_starts_at ? `${dateTime(result.use_starts_at)} から受け取れます（使用済みにはしていません）` : '使用済みにはしていません',
+        ].join(''),
         ...person,
       }
     case 'ended':
-      return { tone: 'danger', headline: '受取時間が終わっています', detail: '管理者に回してください', ...person }
+      return {
+        tone: 'danger',
+        headline: '受取時間が終わっています　渡さないでください',
+        detail: [
+          result.slot_label ? `「${result.slot_label}」の券です。` : '',
+          result.use_ends_at ? `受取は ${dateTime(result.use_ends_at)} までです。` : '',
+          '管理者に回してください',
+        ].join(''),
+        ...person,
+      }
   }
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Camera, RefreshCw, ScanLine, Undo2 } from 'lucide-react';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
-import { isoToJstTime } from '@/lib/jst';
+import { formatJstShort, isoToJstTime } from '@/lib/jst';
 import { getTicketUseSummary, staffUndoTicketUse, staffUseTicket } from '@/lib/staffPaymentRpc';
 import { looksLikeImeInput, reservationTokenFromScan } from '@/lib/staffPaymentScan';
 import { ticketUseViewFromResult, type StaffUseResult, type TicketUseSummary, type TicketUseView } from '@/lib/staffTicketUse';
@@ -20,6 +20,7 @@ const BUSY_MESSAGE = '処理中です。もう一度読んでください';
 const SUMMARY_REFRESH_MS = 30_000;
 
 const toTime = (iso: string | null) => (iso ? isoToJstTime(iso) : '');
+const toDateTime = (iso: string | null) => (iso ? formatJstShort(iso) : '');
 
 function buzz(ok: boolean) {
   try {
@@ -103,7 +104,7 @@ export default function TicketUseDesk({
 
   const [query, setQuery] = useState('');
   const [working, setWorking] = useState<'scan' | 'undo' | null>(null);
-  const [view, setView] = useState<TicketUseView | null>(() => (initialResult ? ticketUseViewFromResult(initialResult, toTime) : null));
+  const [view, setView] = useState<TicketUseView | null>(() => (initialResult ? ticketUseViewFromResult(initialResult, toTime, toDateTime) : null));
   const [notice, setNotice] = useState<DeskNotice | null>(null);
   const [summary, setSummary] = useState<TicketUseSummary | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
@@ -151,7 +152,7 @@ export default function TicketUseDesk({
       buzz(false);
       return;
     }
-    const next = ticketUseViewFromResult(res.data, toTime);
+    const next = ticketUseViewFromResult(res.data, toTime, toDateTime);
     setView(next);
     buzz(next.tone === 'success');
     if (res.data.status === 'used_now') void loadSummary();

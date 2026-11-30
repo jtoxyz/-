@@ -68,5 +68,16 @@ test('渡してはいけない結果はすべて赤か黄', () => {
     assert.ok(v.headline.length > 0)
   }
   assert.match(ticketUseViewFromResult({ ...base, status: 'not_yet' }, time).detail ?? '', /12:10 から/)
+})
+
+test('別の日の券は赤で、券の日付と受取開始の日時を出す', () => {
+  const dateTime = (iso: string | null) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)} ${iso.slice(11, 16)}` : '')
+  const day2 = { ...base, slot_label: '12月3日', use_starts_at: '2026-12-03T12:10:00+09:00', use_ends_at: '2026-12-03T15:00:00+09:00' }
+  const v = ticketUseViewFromResult({ ...day2, status: 'not_yet' }, time, dateTime)
+  assert.equal(v.tone, 'danger')
+  assert.match(v.headline, /渡さないで/)
+  assert.equal(v.detail, '「12月3日」の券です。12/03 12:10 から受け取れます（使用済みにはしていません）')
+  const e = ticketUseViewFromResult({ ...base, status: 'ended' }, time, dateTime)
+  assert.equal(e.detail, '「12/2」の券です。受取は 12/02 15:00 までです。管理者に回してください')
   assert.match(ticketUseViewFromResult({ status: 'other_event', event_id: 'e2', event_title: '別企画' }, time).detail ?? '', /別企画/)
 })
