@@ -309,7 +309,8 @@ export default function MyTicketPage() {
             <div><dt>学籍番号</dt><dd>{ticket.student_number}</dd></div>
           </dl>
 
-          {ticket.status === 'used' && ticketReveal?.visible && (
+          {/* 係が読む方式では、係の画面で判定するので表示時間（カウントダウン）は出さず、ずっと「使用しました」を出す */}
+          {ticket.status === 'used' && (ticketReveal?.visible || staffConfirm) && (
             <div className="ticket-used-live" style={{ marginTop: 16, textAlign: 'center', padding: '16px 14px', borderRadius: 12, border: '3px solid var(--color-success)', background: 'var(--color-success-bg)' }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '1.6rem', fontWeight: 900, letterSpacing: '.08em' }}>
                 <CircleCheckBig size={32} style={{ color: 'var(--color-success)' }} aria-hidden="true" />使用しました
@@ -319,6 +320,7 @@ export default function MyTicketPage() {
                   {formatAccountDate(ticket.used_at)} に使用{usedAgo && <span style={{ color: 'var(--text-secondary)' }}>（{usedAgo}）</span>}
                 </div>
               )}
+              {!staffConfirm && ticketReveal?.visible && (<>
               <div style={{ marginTop: 12, fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>表示の残り時間</div>
               <div style={{ fontSize: '2rem', fontWeight: 900, fontVariantNumeric: 'tabular-nums', color: 'var(--color-success)', lineHeight: 1.2 }}>
                 {formatRemaining(ticketReveal.remainingMs)}
@@ -333,12 +335,13 @@ export default function MyTicketPage() {
               >
                 <div style={{ height: '100%', width: `${Math.min(100, (ticketReveal.remainingMs / (ticket.ticket_reveal_minutes * 60_000)) * 100)}%`, background: 'var(--color-success)', transition: 'width 1s linear' }} />
               </div>
+              </>)}
               <div style={{ marginTop: 10, fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                {staffConfirm ? '受取が完了しました。商品を受け取ってください' : 'この画面を受付のスタッフに見せてください'}
+                {staffConfirm ? '受取が完了しました' : 'この画面を受付のスタッフに見せてください'}
               </div>
             </div>
           )}
-          {ticket.status === 'used' && !ticketReveal?.visible && (
+          {ticket.status === 'used' && !ticketReveal?.visible && !staffConfirm && (
             <div style={{ marginTop: 16, textAlign: 'center', padding: 14, borderRadius: 12, border: '1px solid var(--card-border)' }}>
               <div style={{ fontWeight: 900 }}>
                 {ticket.used_at ? `${formatAccountDate(ticket.used_at)} に使用` : '使用済み'}

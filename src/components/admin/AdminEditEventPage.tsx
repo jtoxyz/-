@@ -1311,6 +1311,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
                   </div>
                 )}
 
+                {ticketUseConfirmMode !== 'staff' && (
                 <div className="form-group" style={{ marginLeft: '24px', maxWidth: 220 }}>
                   <label className="form-label" htmlFor="ticketRevealMinutesEdit">使用後に「使用しました」を表示する時間（分）</label>
                   <input
@@ -1325,6 +1326,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
                   />
                   <span className="form-hint">「使用する」を押した後、受付確認用の「使用しました」画面をこの時間だけ表示します。過ぎると「使用済み」の表示だけになります（1〜60分）。</span>
                 </div>
+                )}
 
                 <div className="form-group" style={{ marginLeft: '24px' }}>
                   <label className="form-checkbox-label">
