@@ -64,6 +64,8 @@ type TicketDetails = {
 const STAFF_USE_POLL_MS = 2000;
 // 使用済みの後（係の取消を待つ）の確認間隔
 const STAFF_USED_POLL_MS = 3000;
+// 使用済みの後、取消に備えて見続ける時間
+const STAFF_USED_WATCH_MS = 15 * 60 * 1000;
 
 function formatRemaining(ms: number): string {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
@@ -169,7 +171,10 @@ export default function MyTicketPage() {
     reservationId && staffConfirm && ticket?.status === 'reserved'
     && ticket.payment_status !== 'pending' && ticket.payment_status !== 'expired',
   );
-  const watchStatus = ticket?.status === 'reserved' || ticket?.status === 'used';
+  // 使用済みの後は、係の取消に備えて使用から15分だけ見続ける（開きっぱなしで通信し続けないように）
+  const usedLongAgo = ticket?.status === 'used' && ticket.used_at != null
+    && nowTick - new Date(ticket.used_at).getTime() > STAFF_USED_WATCH_MS;
+  const watchStatus = ticket?.status === 'reserved' || (ticket?.status === 'used' && !usedLongAgo);
   const pollMs = !reservationId || !watchStatus
     ? null
     : staffConfirm || staffPayment
@@ -197,7 +202,8 @@ export default function MyTicketPage() {
       if (becamePaid) setPaidJustNow(true);
       // 取消で未払いに戻ったら「支払いを受け付けました」を消す
       if (next.payment_status !== 'paid') setPaidJustNow(false);
-      if (becameUsed) setNowTick(Date.now());
+      // 使用からの経過（見続ける時間）を進めるため、確認のたびに時刻を更新する
+      setNowTick(Date.now());
       setTicket(next);
     };
     const id = setInterval(() => void refresh(), pollMs);

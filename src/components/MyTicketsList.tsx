@@ -183,9 +183,12 @@ export default function MyTicketsList() {
   }, []);
 
   const isStaffMode = (t: MyTicket) => modes[t.event_id] === 'staff';
-  // 係が読む方式で、未使用の予約（未払いなら受領を、支払い済みなら係の取消を待つ）
+  // 係が読む方式で見張る予約：未払い（受領を待つ）と、この画面を開いている間に受領された予約（係の取消を待つ）だけ。
+  // 前から支払い済みの予約は見張らない（開いているだけで通信し続けないように）
+  const paidHereIds = new Set(paidNotices.flatMap((n) => n.reservationIds));
   const watchIds = tickets
-    .filter((t) => t.status === 'reserved' && (t.payment_status === 'pending' || t.payment_status === 'paid') && isStaffMode(t))
+    .filter((t) => t.status === 'reserved' && isStaffMode(t)
+      && (t.payment_status === 'pending' || (t.payment_status === 'paid' && paidHereIds.has(t.reservation_id))))
     .map((t) => t.reservation_id)
     .sort()
     .join(',');
