@@ -16,6 +16,9 @@ import SmartphoneOnlyNotice from '@/components/SmartphoneOnlyNotice';
 import { useIsPcDevice } from '@/hooks/useIsPcDevice';
 import { fetchIsStaffOrAdmin } from '@/lib/staffStatus';
 
+// 係が支払いQRを読んだかを確かめる間隔
+const STAFF_PAYMENT_POLL_MS = 2000;
+
 type MyTicket = {
   reservation_id: string;
   event_id: string;
@@ -127,6 +130,8 @@ export default function MyTicketsList() {
   const [error, setError] = useState<string | null>(null);
   const [isStaffOrAdmin, setIsStaffOrAdmin] = useState(false);
   const isPc = useIsPcDevice();
+  // 係が支払いQRを読んで受領したら、その場で「支払いを受け付けました」に切り替える
+  const [paidNotices, setPaidNotices] = useState<{ eventTitle: string; totalYen: number | null }[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -173,6 +178,12 @@ export default function MyTicketsList() {
   }, []);
 
   const isStaffMode = (t: MyTicket) => modes[t.event_id] === 'staff';
+  // 係が読む方式で、まだ支払っていない予約（受付で見せるQRを出している予約）
+  const watchIds = tickets
+    .filter((t) => t.status === 'reserved' && t.payment_status === 'pending' && isStaffMode(t))
+    .map((t) => t.reservation_id)
+    .sort()
+    .join(',');
   const unpaid = tickets.filter((t) => t.status === 'reserved' && t.payment_status === 'pending');
   // 受付の係が確認する企画ごとに、未払いの予約をまとめて1枚のQRにする
   // スマホ限定の企画では、一般の学生がPCで開いたときに受付で見せるQRを出さない（スタッフ・管理者は除く）
@@ -190,6 +201,40 @@ export default function MyTicketsList() {
       totalYen: priced.length > 0 ? priced.reduce((sum, t) => sum + (t.ticket_option_price_yen ?? 0), 0) : null,
     };
   });
+
+  useEffect(() => {
+    if (!watchIds) return;
+    const watching = new Set(watchIds.split(','));
+    let stopped = false;
+    const refresh = async () => {
+      if (stopped || document.visibilityState !== 'visible') return;
+      const { data, error: rpcError } = await supabase.rpc('get_my_tickets');
+      if (stopped || rpcError || !Array.isArray(data)) return;
+      const loaded = data as MyTicket[];
+      const nowPaid = loaded.filter((t) => watching.has(t.reservation_id) && t.payment_status === 'paid');
+      if (nowPaid.length === 0) return;
+      const byEvent = new Map<string, { eventTitle: string; totalYen: number | null }>();
+      for (const t of nowPaid) {
+        const prev = byEvent.get(t.event_id);
+        const price = t.ticket_option_price_yen ?? null;
+        byEvent.set(t.event_id, {
+          eventTitle: t.event_title,
+          totalYen: price == null ? prev?.totalYen ?? null : (prev?.totalYen ?? 0) + price,
+        });
+      }
+      try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
+      setPaidNotices((list) => [...list, ...byEvent.values()]);
+      setTickets(loaded);
+    };
+    const id = setInterval(() => void refresh(), STAFF_PAYMENT_POLL_MS);
+    const onVisible = () => void refresh();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [watchIds]);
 
   return (
     <section id="my-tickets" className="glass-card" style={{ marginBottom: 28, borderColor: 'var(--card-border-hover)' }}>
@@ -215,6 +260,27 @@ export default function MyTicketsList() {
       {!loading && hiddenReceptionCount > 0 && (
         <div style={{ marginBottom: 12 }}><PcBlockedTicket what="受付で見せるQR" /></div>
       )}
+
+      {paidNotices.map((notice, i) => (
+        <div
+          key={`${i}-${notice.eventTitle}`}
+          role="status"
+          style={{
+            marginBottom: 12, padding: '16px 14px', borderRadius: 12, textAlign: 'center',
+            border: '3px solid var(--color-success)', background: 'var(--color-success-bg)',
+          }}
+        >
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '1.3rem', fontWeight: 900 }}>
+            <CircleCheckBig size={28} style={{ color: 'var(--color-success)' }} aria-hidden="true" />支払いを受け付けました
+          </div>
+          <div style={{ marginTop: 6, fontWeight: 700 }}>
+            {notice.eventTitle}{notice.totalYen != null ? `（${formatYen(notice.totalYen)}）` : ''}
+          </div>
+          <div style={{ marginTop: 6, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            受け取るときは、下のチケットを開いて受取QRを見せてください。
+          </div>
+        </div>
+      ))}
 
       {!loading && receptionCards.length > 0 && (
         <div style={{ display: 'grid', gap: 12, marginBottom: 12 }}>
