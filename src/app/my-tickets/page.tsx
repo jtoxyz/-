@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { BadgeCheck, CircleCheckBig, Clock3, ExternalLink, TriangleAlert } from 'lucide-react';
 import RichText from '@/components/RichText';
@@ -62,6 +62,8 @@ type TicketDetails = {
 
 // 係が読む方式で受取QRを出している間、使用済みになったかを確かめる間隔
 const STAFF_USE_POLL_MS = 2000;
+// 使用済みの後（係の取消を待つ）の確認間隔
+const STAFF_USED_POLL_MS = 3000;
 
 function formatRemaining(ms: number): string {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
@@ -138,7 +140,7 @@ export default function MyTicketPage() {
       setError(null);
       const loaded = data[0] as TicketDetails & { event_id?: string };
       setTicket(loaded);
-      if (loaded.payment_status === 'pending' && loaded.event_id) {
+      if (loaded.payment_status !== 'not_required' && loaded.event_id) {
         const modes = await getPaymentConfirmModes(supabase, [loaded.event_id]);
         setPaymentMode(modes[loaded.event_id] ?? null);
       }
@@ -159,54 +161,46 @@ export default function MyTicketPage() {
     return () => clearInterval(id);
   }, [ticket?.status]);
 
-  // 支払い待ちの間は、支払いが確認されたかを確かめる。係が読む方式は読まれたらすぐ切り替えたいので短い間隔、今までの方式は30秒ごと
+  // 係が読む方式（支払い・受取）では、係の操作（受領・受付・取消）をすぐ画面に出すため短い間隔で状態を確かめる。
+  // 今までの方式で支払い待ちの間は30秒ごと。通信の一時的な失敗ではエラーを出さず、次の確認を待つ。
   const staffPayment = paymentMode === 'staff';
-  useEffect(() => {
-    if (!reservationId || ticket?.status !== 'reserved' || ticket.payment_status !== 'pending') return;
-    let stopped = false;
-    const refresh = async () => {
-      if (stopped || document.visibilityState !== 'visible') return;
-      const { data, error: rpcError } = await supabase.rpc('get_my_ticket', { p_reservation_id: reservationId });
-      if (stopped || rpcError || !Array.isArray(data) || data.length === 0) return;
-      const next = data[0] as TicketDetails;
-      if (next.payment_status === 'paid') {
-        try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
-        setPaidJustNow(true);
-      }
-      setTicket(next);
-    };
-    const id = setInterval(() => void refresh(), staffPayment ? STAFF_USE_POLL_MS : 30_000);
-    const onVisible = () => void refresh();
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      stopped = true;
-      clearInterval(id);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [reservationId, ticket?.status, ticket?.payment_status, staffPayment]);
-
-  // 係が受取QRを読む方式では、読まれたらすぐ「使用しました」に切り替えるため、短い間隔で状態を確かめる。
-  // 通信の一時的な失敗ではエラーを出さず、次の確認を待つ。
   const staffConfirm = ticket?.ticket_use_confirm_mode === 'staff';
   const waitingForStaff = Boolean(
     reservationId && staffConfirm && ticket?.status === 'reserved'
     && ticket.payment_status !== 'pending' && ticket.payment_status !== 'expired',
   );
+  const watchStatus = ticket?.status === 'reserved' || ticket?.status === 'used';
+  const pollMs = !reservationId || !watchStatus
+    ? null
+    : staffConfirm || staffPayment
+      // 使用済みの後も、係の取消で未使用に戻ることがあるので見続ける（少し間隔をあける）
+      ? (ticket?.status === 'used' ? STAFF_USED_POLL_MS : STAFF_USE_POLL_MS)
+      : ticket?.status === 'reserved' && ticket.payment_status === 'pending' ? 30_000 : null;
+  const ticketRef = useRef<TicketDetails | null>(null);
   useEffect(() => {
-    if (!waitingForStaff || !reservationId) return;
+    ticketRef.current = ticket;
+  }, [ticket]);
+  useEffect(() => {
+    if (!pollMs || !reservationId) return;
     let stopped = false;
     const refresh = async () => {
       if (stopped || document.visibilityState !== 'visible') return;
       const { data, error: rpcError } = await supabase.rpc('get_my_ticket', { p_reservation_id: reservationId });
       if (stopped || rpcError || !Array.isArray(data) || data.length === 0) return;
       const next = data[0] as TicketDetails;
-      if (next.status === 'used') {
+      const prev = ticketRef.current;
+      const becamePaid = prev?.payment_status === 'pending' && next.payment_status === 'paid';
+      const becameUsed = prev?.status === 'reserved' && next.status === 'used';
+      if (becamePaid || becameUsed) {
         try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
-        setNowTick(Date.now());
       }
+      if (becamePaid) setPaidJustNow(true);
+      // 取消で未払いに戻ったら「支払いを受け付けました」を消す
+      if (next.payment_status !== 'paid') setPaidJustNow(false);
+      if (becameUsed) setNowTick(Date.now());
       setTicket(next);
     };
-    const id = setInterval(() => void refresh(), STAFF_USE_POLL_MS);
+    const id = setInterval(() => void refresh(), pollMs);
     const onVisible = () => void refresh();
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -214,7 +208,7 @@ export default function MyTicketPage() {
       clearInterval(id);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [waitingForStaff, reservationId]);
+  }, [pollMs, reservationId]);
 
   // スマホ限定の企画では、一般の学生がPCで開いたときにチケットと「使用する」を出さない（スタッフ・管理者は除く）
   const smartphoneOnly = ticket?.smartphone_only_ticket === true;
