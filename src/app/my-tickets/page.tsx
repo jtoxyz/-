@@ -18,6 +18,9 @@ import SmartphoneOnlyNotice from '@/components/SmartphoneOnlyNotice';
 import { useIsPcDevice } from '@/hooks/useIsPcDevice';
 import { fetchIsStaffOrAdmin } from '@/lib/staffStatus';
 import TicketUseQr from '@/components/TicketUseQr';
+import ReceptionQrCard from '@/components/payment/ReceptionQrCard';
+import { getPaymentConfirmModes } from '@/lib/staffPaymentRpc';
+import type { PaymentConfirmMode } from '@/lib/staffPaymentScan';
 
 type TicketDetails = {
   reservation_id: string;
@@ -58,7 +61,7 @@ type TicketDetails = {
 };
 
 // 係が読む方式で受取QRを出している間、使用済みになったかを確かめる間隔
-const STAFF_USE_POLL_MS = 2500;
+const STAFF_USE_POLL_MS = 2000;
 
 function formatRemaining(ms: number): string {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
@@ -116,6 +119,10 @@ export default function MyTicketPage() {
   const [error, setError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [isStaffOrAdmin, setIsStaffOrAdmin] = useState(false);
+  // 支払いの確認方式（係が読む方式なら、受付で見せるQRを出す）。取れないときは null（今までのボタン）
+  const [paymentMode, setPaymentMode] = useState<PaymentConfirmMode | null>(null);
+  // この画面を開いている間に係が支払いを受領した
+  const [paidJustNow, setPaidJustNow] = useState(false);
   const isPc = useIsPcDevice();
 
   const loadTicket = useCallback(async (id: string) => {
@@ -129,7 +136,12 @@ export default function MyTicketPage() {
       setTicket(null);
     } else {
       setError(null);
-      setTicket(data[0] as TicketDetails);
+      const loaded = data[0] as TicketDetails & { event_id?: string };
+      setTicket(loaded);
+      if (loaded.payment_status === 'pending' && loaded.event_id) {
+        const modes = await getPaymentConfirmModes(supabase, [loaded.event_id]);
+        setPaymentMode(modes[loaded.event_id] ?? null);
+      }
       const visits = await fetchMyVisitSlots([id]);
       setVisitSlot(visits[id] ?? null);
     }
@@ -147,12 +159,31 @@ export default function MyTicketPage() {
     return () => clearInterval(id);
   }, [ticket?.status]);
 
-  // 支払い待ちの間は、支払いが確認されたかを30秒ごとに確認する
+  // 支払い待ちの間は、支払いが確認されたかを確かめる。係が読む方式は読まれたらすぐ切り替えたいので短い間隔、今までの方式は30秒ごと
+  const staffPayment = paymentMode === 'staff';
   useEffect(() => {
     if (!reservationId || ticket?.status !== 'reserved' || ticket.payment_status !== 'pending') return;
-    const id = setInterval(() => void loadTicket(reservationId), 30_000);
-    return () => clearInterval(id);
-  }, [reservationId, ticket?.status, ticket?.payment_status, loadTicket]);
+    let stopped = false;
+    const refresh = async () => {
+      if (stopped || document.visibilityState !== 'visible') return;
+      const { data, error: rpcError } = await supabase.rpc('get_my_ticket', { p_reservation_id: reservationId });
+      if (stopped || rpcError || !Array.isArray(data) || data.length === 0) return;
+      const next = data[0] as TicketDetails;
+      if (next.payment_status === 'paid') {
+        try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
+        setPaidJustNow(true);
+      }
+      setTicket(next);
+    };
+    const id = setInterval(() => void refresh(), staffPayment ? STAFF_USE_POLL_MS : 30_000);
+    const onVisible = () => void refresh();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [reservationId, ticket?.status, ticket?.payment_status, staffPayment]);
 
   // 係が受取QRを読む方式では、読まれたらすぐ「使用しました」に切り替えるため、短い間隔で状態を確かめる。
   // 通信の一時的な失敗ではエラーを出さず、次の確認を待つ。
@@ -316,10 +347,25 @@ export default function MyTicketPage() {
               <div style={{ marginTop: 4, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>受付確認用の表示時間は終了しました</div>
             </div>
           )}
+          {ticket.status === 'reserved' && paidJustNow && ticket.payment_status === 'paid' && (
+            <div role="status" style={{ marginTop: 16, textAlign: 'center', padding: '12px 14px', borderRadius: 12, border: '3px solid var(--color-success)', background: 'var(--color-success-bg)' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '1.25rem', fontWeight: 900 }}>
+                <CircleCheckBig size={26} style={{ color: 'var(--color-success)' }} aria-hidden="true" />支払いを受け付けました
+              </div>
+            </div>
+          )}
           {ticket.status === 'reserved' && staffConfirm && ticket.public_token && waitingForStaff && (
             <TicketUseQr publicToken={ticket.public_token} note={blockReason} />
           )}
-          {ticket.status === 'reserved' && staffConfirm && !waitingForStaff && (
+          {ticket.status === 'reserved' && ticket.payment_status === 'pending' && staffPayment && !pcBlocked && ticket.public_token && (
+            <div style={{ marginTop: 16 }}>
+              <ReceptionQrCard eventTitle={ticket.event_title} publicToken={ticket.public_token} totalYen={ticket.ticket_option_price_yen ?? null} />
+              <div style={{ marginTop: 8, textAlign: 'center', fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                係が読み取って受領すると、この画面が自動で切り替わります。
+              </div>
+            </div>
+          )}
+          {ticket.status === 'reserved' && staffConfirm && !waitingForStaff && !(ticket.payment_status === 'pending' && staffPayment) && (
             <div style={{ marginTop: 16, textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: 1.7 }}>
               支払いが確認されると、ここに受取QRが表示されます。
             </div>
@@ -367,7 +413,7 @@ export default function MyTicketPage() {
                   </span>
                 </div>
               )}
-              {ticket.status === 'reserved' && ticket.payment_status === 'pending' && (
+              {ticket.status === 'reserved' && ticket.payment_status === 'pending' && !staffPayment && (
                 <div style={{ marginTop: 12 }}>
                   <PaymentQrScanButton />
                   <div style={{ marginTop: 6, fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
