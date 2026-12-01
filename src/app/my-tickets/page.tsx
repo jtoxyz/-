@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { BadgeCheck, CircleCheckBig, Clock3, ExternalLink, TriangleAlert } from 'lucide-react';
 import RichText from '@/components/RichText';
@@ -62,6 +62,10 @@ type TicketDetails = {
 
 // 係が読む方式で受取QRを出している間、使用済みになったかを確かめる間隔
 const STAFF_USE_POLL_MS = 2000;
+// 使用済みの後（係の取消を待つ）の確認間隔
+const STAFF_USED_POLL_MS = 3000;
+// 使用済みの後、取消に備えて見続ける時間
+const STAFF_USED_WATCH_MS = 15 * 60 * 1000;
 
 function formatRemaining(ms: number): string {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
@@ -138,7 +142,7 @@ export default function MyTicketPage() {
       setError(null);
       const loaded = data[0] as TicketDetails & { event_id?: string };
       setTicket(loaded);
-      if (loaded.payment_status === 'pending' && loaded.event_id) {
+      if (loaded.payment_status !== 'not_required' && loaded.event_id) {
         const modes = await getPaymentConfirmModes(supabase, [loaded.event_id]);
         setPaymentMode(modes[loaded.event_id] ?? null);
       }
@@ -159,54 +163,50 @@ export default function MyTicketPage() {
     return () => clearInterval(id);
   }, [ticket?.status]);
 
-  // 支払い待ちの間は、支払いが確認されたかを確かめる。係が読む方式は読まれたらすぐ切り替えたいので短い間隔、今までの方式は30秒ごと
+  // 係が読む方式（支払い・受取）では、係の操作（受領・受付・取消）をすぐ画面に出すため短い間隔で状態を確かめる。
+  // 今までの方式で支払い待ちの間は30秒ごと。通信の一時的な失敗ではエラーを出さず、次の確認を待つ。
   const staffPayment = paymentMode === 'staff';
-  useEffect(() => {
-    if (!reservationId || ticket?.status !== 'reserved' || ticket.payment_status !== 'pending') return;
-    let stopped = false;
-    const refresh = async () => {
-      if (stopped || document.visibilityState !== 'visible') return;
-      const { data, error: rpcError } = await supabase.rpc('get_my_ticket', { p_reservation_id: reservationId });
-      if (stopped || rpcError || !Array.isArray(data) || data.length === 0) return;
-      const next = data[0] as TicketDetails;
-      if (next.payment_status === 'paid') {
-        try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
-        setPaidJustNow(true);
-      }
-      setTicket(next);
-    };
-    const id = setInterval(() => void refresh(), staffPayment ? STAFF_USE_POLL_MS : 30_000);
-    const onVisible = () => void refresh();
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      stopped = true;
-      clearInterval(id);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [reservationId, ticket?.status, ticket?.payment_status, staffPayment]);
-
-  // 係が受取QRを読む方式では、読まれたらすぐ「使用しました」に切り替えるため、短い間隔で状態を確かめる。
-  // 通信の一時的な失敗ではエラーを出さず、次の確認を待つ。
   const staffConfirm = ticket?.ticket_use_confirm_mode === 'staff';
   const waitingForStaff = Boolean(
     reservationId && staffConfirm && ticket?.status === 'reserved'
     && ticket.payment_status !== 'pending' && ticket.payment_status !== 'expired',
   );
+  // 使用済みの後は、係の取消に備えて使用から15分だけ見続ける（開きっぱなしで通信し続けないように）
+  const usedLongAgo = ticket?.status === 'used' && ticket.used_at != null
+    && nowTick - new Date(ticket.used_at).getTime() > STAFF_USED_WATCH_MS;
+  const watchStatus = ticket?.status === 'reserved' || (ticket?.status === 'used' && !usedLongAgo);
+  const pollMs = !reservationId || !watchStatus
+    ? null
+    : staffConfirm || staffPayment
+      // 使用済みの後も、係の取消で未使用に戻ることがあるので見続ける（少し間隔をあける）
+      ? (ticket?.status === 'used' ? STAFF_USED_POLL_MS : STAFF_USE_POLL_MS)
+      : ticket?.status === 'reserved' && ticket.payment_status === 'pending' ? 30_000 : null;
+  const ticketRef = useRef<TicketDetails | null>(null);
   useEffect(() => {
-    if (!waitingForStaff || !reservationId) return;
+    ticketRef.current = ticket;
+  }, [ticket]);
+  useEffect(() => {
+    if (!pollMs || !reservationId) return;
     let stopped = false;
     const refresh = async () => {
       if (stopped || document.visibilityState !== 'visible') return;
       const { data, error: rpcError } = await supabase.rpc('get_my_ticket', { p_reservation_id: reservationId });
       if (stopped || rpcError || !Array.isArray(data) || data.length === 0) return;
       const next = data[0] as TicketDetails;
-      if (next.status === 'used') {
+      const prev = ticketRef.current;
+      const becamePaid = prev?.payment_status === 'pending' && next.payment_status === 'paid';
+      const becameUsed = prev?.status === 'reserved' && next.status === 'used';
+      if (becamePaid || becameUsed) {
         try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
-        setNowTick(Date.now());
       }
+      if (becamePaid) setPaidJustNow(true);
+      // 取消で未払いに戻ったら「支払いを受け付けました」を消す
+      if (next.payment_status !== 'paid') setPaidJustNow(false);
+      // 使用からの経過（見続ける時間）を進めるため、確認のたびに時刻を更新する
+      setNowTick(Date.now());
       setTicket(next);
     };
-    const id = setInterval(() => void refresh(), STAFF_USE_POLL_MS);
+    const id = setInterval(() => void refresh(), pollMs);
     const onVisible = () => void refresh();
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -214,7 +214,7 @@ export default function MyTicketPage() {
       clearInterval(id);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [waitingForStaff, reservationId]);
+  }, [pollMs, reservationId]);
 
   // スマホ限定の企画では、一般の学生がPCで開いたときにチケットと「使用する」を出さない（スタッフ・管理者は除く）
   const smartphoneOnly = ticket?.smartphone_only_ticket === true;
@@ -309,7 +309,8 @@ export default function MyTicketPage() {
             <div><dt>学籍番号</dt><dd>{ticket.student_number}</dd></div>
           </dl>
 
-          {ticket.status === 'used' && ticketReveal?.visible && (
+          {/* 係が読む方式では、係の画面で判定するので表示時間（カウントダウン）は出さず、ずっと「使用しました」を出す */}
+          {ticket.status === 'used' && (ticketReveal?.visible || staffConfirm) && (
             <div className="ticket-used-live" style={{ marginTop: 16, textAlign: 'center', padding: '16px 14px', borderRadius: 12, border: '3px solid var(--color-success)', background: 'var(--color-success-bg)' }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '1.6rem', fontWeight: 900, letterSpacing: '.08em' }}>
                 <CircleCheckBig size={32} style={{ color: 'var(--color-success)' }} aria-hidden="true" />使用しました
@@ -319,6 +320,7 @@ export default function MyTicketPage() {
                   {formatAccountDate(ticket.used_at)} に使用{usedAgo && <span style={{ color: 'var(--text-secondary)' }}>（{usedAgo}）</span>}
                 </div>
               )}
+              {!staffConfirm && ticketReveal?.visible && (<>
               <div style={{ marginTop: 12, fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>表示の残り時間</div>
               <div style={{ fontSize: '2rem', fontWeight: 900, fontVariantNumeric: 'tabular-nums', color: 'var(--color-success)', lineHeight: 1.2 }}>
                 {formatRemaining(ticketReveal.remainingMs)}
@@ -333,12 +335,13 @@ export default function MyTicketPage() {
               >
                 <div style={{ height: '100%', width: `${Math.min(100, (ticketReveal.remainingMs / (ticket.ticket_reveal_minutes * 60_000)) * 100)}%`, background: 'var(--color-success)', transition: 'width 1s linear' }} />
               </div>
+              </>)}
               <div style={{ marginTop: 10, fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                {staffConfirm ? '受取が完了しました。商品を受け取ってください' : 'この画面を受付のスタッフに見せてください'}
+                {staffConfirm ? '受取が完了しました' : 'この画面を受付のスタッフに見せてください'}
               </div>
             </div>
           )}
-          {ticket.status === 'used' && !ticketReveal?.visible && (
+          {ticket.status === 'used' && !ticketReveal?.visible && !staffConfirm && (
             <div style={{ marginTop: 16, textAlign: 'center', padding: 14, borderRadius: 12, border: '1px solid var(--card-border)' }}>
               <div style={{ fontWeight: 900 }}>
                 {ticket.used_at ? `${formatAccountDate(ticket.used_at)} に使用` : '使用済み'}

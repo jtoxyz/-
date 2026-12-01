@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { CalendarDays, CircleCheckBig, CircleX, Clock3, Ticket, Tickets } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
@@ -130,8 +130,12 @@ export default function MyTicketsList() {
   const [error, setError] = useState<string | null>(null);
   const [isStaffOrAdmin, setIsStaffOrAdmin] = useState(false);
   const isPc = useIsPcDevice();
+  const ticketsRef = useRef<MyTicket[]>([]);
+  useEffect(() => {
+    ticketsRef.current = tickets;
+  }, [tickets]);
   // 係が支払いQRを読んで受領したら、その場で「支払いを受け付けました」に切り替える
-  const [paidNotices, setPaidNotices] = useState<{ eventTitle: string; totalYen: number | null }[]>([]);
+  const [paidNotices, setPaidNotices] = useState<{ eventTitle: string; totalYen: number | null; reservationIds: string[] }[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -154,7 +158,8 @@ export default function MyTicketsList() {
         setError(null);
         setTickets(loaded);
         const pendingIds = loaded.filter((t) => t.payment_status === 'pending').map((t) => t.reservation_id);
-        const pendingEventIds = [...new Set(loaded.filter((t) => t.payment_status === 'pending').map((t) => t.event_id))];
+        // 支払い済みの予約も、係の取消で未払いに戻ることがあるので方式を取っておく
+        const pendingEventIds = [...new Set(loaded.filter((t) => t.payment_status === 'pending' || t.payment_status === 'paid').map((t) => t.event_id))];
         const [loadedVisits, loadedModes] = await Promise.all([
           fetchMyVisitSlots(pendingIds),
           getPaymentConfirmModes(supabase, pendingEventIds),
@@ -178,9 +183,12 @@ export default function MyTicketsList() {
   }, []);
 
   const isStaffMode = (t: MyTicket) => modes[t.event_id] === 'staff';
-  // 係が読む方式で、まだ支払っていない予約（受付で見せるQRを出している予約）
+  // 係が読む方式で見張る予約：未払い（受領を待つ）と、この画面を開いている間に受領された予約（係の取消を待つ）だけ。
+  // 前から支払い済みの予約は見張らない（開いているだけで通信し続けないように）
+  const paidHereIds = new Set(paidNotices.flatMap((n) => n.reservationIds));
   const watchIds = tickets
-    .filter((t) => t.status === 'reserved' && t.payment_status === 'pending' && isStaffMode(t))
+    .filter((t) => t.status === 'reserved' && isStaffMode(t)
+      && (t.payment_status === 'pending' || (t.payment_status === 'paid' && paidHereIds.has(t.reservation_id))))
     .map((t) => t.reservation_id)
     .sort()
     .join(',');
@@ -204,26 +212,41 @@ export default function MyTicketsList() {
 
   useEffect(() => {
     if (!watchIds) return;
-    const watching = new Set(watchIds.split(','));
     let stopped = false;
     const refresh = async () => {
       if (stopped || document.visibilityState !== 'visible') return;
       const { data, error: rpcError } = await supabase.rpc('get_my_tickets');
       if (stopped || rpcError || !Array.isArray(data)) return;
       const loaded = data as MyTicket[];
-      const nowPaid = loaded.filter((t) => watching.has(t.reservation_id) && t.payment_status === 'paid');
-      if (nowPaid.length === 0) return;
-      const byEvent = new Map<string, { eventTitle: string; totalYen: number | null }>();
-      for (const t of nowPaid) {
-        const prev = byEvent.get(t.event_id);
-        const price = t.ticket_option_price_yen ?? null;
-        byEvent.set(t.event_id, {
-          eventTitle: t.event_title,
-          totalYen: price == null ? prev?.totalYen ?? null : (prev?.totalYen ?? 0) + price,
+      const before = new Map(ticketsRef.current.map((t) => [t.reservation_id, t.payment_status]));
+      const nowPaid = loaded.filter((t) => before.get(t.reservation_id) === 'pending' && t.payment_status === 'paid');
+      const backToPending = new Set(
+        loaded.filter((t) => before.get(t.reservation_id) === 'paid' && t.payment_status === 'pending').map((t) => t.reservation_id),
+      );
+      const changed = loaded.length !== ticketsRef.current.length
+        || loaded.some((t) => {
+          const prev = ticketsRef.current.find((p) => p.reservation_id === t.reservation_id);
+          return !prev || prev.payment_status !== t.payment_status || prev.status !== t.status;
         });
+      if (!changed) return;
+      if (nowPaid.length > 0) {
+        const byEvent = new Map<string, { eventTitle: string; totalYen: number | null; reservationIds: string[] }>();
+        for (const t of nowPaid) {
+          const prev = byEvent.get(t.event_id);
+          const price = t.ticket_option_price_yen ?? null;
+          byEvent.set(t.event_id, {
+            eventTitle: t.event_title,
+            totalYen: price == null ? prev?.totalYen ?? null : (prev?.totalYen ?? 0) + price,
+            reservationIds: [...(prev?.reservationIds ?? []), t.reservation_id],
+          });
+        }
+        try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
+        setPaidNotices((list) => [...list, ...byEvent.values()]);
       }
-      try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
-      setPaidNotices((list) => [...list, ...byEvent.values()]);
+      // 係が受領を取り消したら「支払いを受け付けました」を消し、受付で見せるQRに戻す
+      if (backToPending.size > 0) {
+        setPaidNotices((list) => list.filter((n) => !n.reservationIds.some((id) => backToPending.has(id))));
+      }
       setTickets(loaded);
     };
     const id = setInterval(() => void refresh(), STAFF_PAYMENT_POLL_MS);
