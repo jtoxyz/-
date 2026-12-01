@@ -66,6 +66,8 @@ const STAFF_USE_POLL_MS = 2000;
 const STAFF_USED_POLL_MS = 3000;
 // 使用済みの後、取消に備えて見続ける時間
 const STAFF_USED_WATCH_MS = 15 * 60 * 1000;
+// 係が読む方式で「使用しました」を大きく出す時間。過ぎたら「受け取りました」に変え、同じ画面で二重に受け取れないようにする
+const STAFF_USED_LIVE_MS = 60 * 1000;
 
 function formatRemaining(ms: number): string {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
@@ -127,6 +129,8 @@ export default function MyTicketPage() {
   const [paymentMode, setPaymentMode] = useState<PaymentConfirmMode | null>(null);
   // この画面を開いている間に係が支払いを受領した
   const [paidJustNow, setPaidJustNow] = useState(false);
+  // この画面を開いている間に使用済みへ変わった時刻（端末の時計）。端末と係の時計のずれに左右されないよう、こちらを優先する
+  const [usedSeenAt, setUsedSeenAt] = useState<number | null>(null);
   const isPc = useIsPcDevice();
 
   const loadTicket = useCallback(async (id: string) => {
@@ -200,6 +204,8 @@ export default function MyTicketPage() {
         try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
       }
       if (becamePaid) setPaidJustNow(true);
+      if (becameUsed) setUsedSeenAt(Date.now());
+      if (next.status !== 'used') setUsedSeenAt(null);
       // 取消で未払いに戻ったら「支払いを受け付けました」を消す
       if (next.payment_status !== 'paid') setPaidJustNow(false);
       // 使用からの経過（見続ける時間）を進めるため、確認のたびに時刻を更新する
@@ -224,10 +230,17 @@ export default function MyTicketPage() {
 
   const ticketReveal = useMemo(() => {
     if (!ticket || ticket.status !== 'used' || !ticket.used_at) return null;
+    if (staffConfirm) {
+      // 係が読む方式：使用から1分だけ「使用しました」。この画面で使用済みになるのを見たときは、その時刻から数える。
+      // 開き直したときは使用日時から数え、端末の時計が使用日時より前（時計を戻した等）なら表示しない。
+      const elapsedMs = usedSeenAt != null ? nowTick - usedSeenAt : nowTick - new Date(ticket.used_at).getTime();
+      const remainingMs = STAFF_USED_LIVE_MS - elapsedMs;
+      return elapsedMs >= 0 && remainingMs > 0 ? { visible: true as const, remainingMs } : { visible: false as const, remainingMs: 0 };
+    }
     const expiresAtMs = new Date(ticket.used_at).getTime() + ticket.ticket_reveal_minutes * 60 * 1000;
     const remainingMs = expiresAtMs - nowTick;
     return remainingMs > 0 ? { visible: true as const, remainingMs } : { visible: false as const, remainingMs: 0 };
-  }, [ticket, nowTick]);
+  }, [ticket, nowTick, staffConfirm, usedSeenAt]);
 
   useEffect(() => {
     if (!ticketReveal?.visible) return;
@@ -309,8 +322,8 @@ export default function MyTicketPage() {
             <div><dt>学籍番号</dt><dd>{ticket.student_number}</dd></div>
           </dl>
 
-          {/* 係が読む方式では、係の画面で判定するので表示時間（カウントダウン）は出さず、ずっと「使用しました」を出す */}
-          {ticket.status === 'used' && (ticketReveal?.visible || staffConfirm) && (
+          {/* 係が読む方式では、使用から1分だけ「使用しました」を出し（カウントダウンは出さない）、その後は「受け取りました」に変える */}
+          {ticket.status === 'used' && ticketReveal?.visible && (
             <div className="ticket-used-live" style={{ marginTop: 16, textAlign: 'center', padding: '16px 14px', borderRadius: 12, border: '3px solid var(--color-success)', background: 'var(--color-success-bg)' }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '1.6rem', fontWeight: 900, letterSpacing: '.08em' }}>
                 <CircleCheckBig size={32} style={{ color: 'var(--color-success)' }} aria-hidden="true" />使用しました
@@ -339,6 +352,16 @@ export default function MyTicketPage() {
               <div style={{ marginTop: 10, fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
                 {staffConfirm ? '受取が完了しました' : 'この画面を受付のスタッフに見せてください'}
               </div>
+            </div>
+          )}
+          {ticket.status === 'used' && !ticketReveal?.visible && staffConfirm && (
+            <div style={{ marginTop: 16, textAlign: 'center', padding: 14, borderRadius: 12, border: '1px solid var(--card-border)' }}>
+              <div style={{ fontSize: '1.2rem', fontWeight: 900 }}>受け取りました</div>
+              <div style={{ marginTop: 4, fontWeight: 700 }}>
+                {ticket.used_at ? `${formatAccountDate(ticket.used_at)} に受取` : '受取済み'}
+                {usedAgo && <span style={{ color: 'var(--text-secondary)' }}>（{usedAgo}）</span>}
+              </div>
+              <div style={{ marginTop: 4, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>このチケットはもう使えません</div>
             </div>
           )}
           {ticket.status === 'used' && !ticketReveal?.visible && !staffConfirm && (
