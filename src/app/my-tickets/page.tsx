@@ -15,6 +15,7 @@ import { NOSHOW_RULE_TEXT } from '@/lib/accessStatus';
 import PaymentQrScanButton from '@/components/payment/PaymentQrScanButton';
 import PcBlockedTicket from '@/components/PcBlockedTicket';
 import SmartphoneOnlyNotice from '@/components/SmartphoneOnlyNotice';
+import NoRefundNotice from '@/components/NoRefundNotice';
 import { useIsPcDevice } from '@/hooks/useIsPcDevice';
 import { fetchIsStaffOrAdmin } from '@/lib/staffStatus';
 import TicketUseQr from '@/components/TicketUseQr';
@@ -438,6 +439,9 @@ export default function MyTicketPage() {
                       : <strong>{NOSHOW_RULE_TEXT}</strong>}
                   </span>
                 </div>
+              )}
+              {ticket.status === 'reserved' && (ticket.payment_status === 'pending' || ticket.payment_status === 'paid') && (
+                <NoRefundNotice style={{ marginTop: 8 }} />
               )}
               {ticket.status === 'reserved' && ticket.payment_status === 'pending' && !staffPayment && (
                 <div style={{ marginTop: 12 }}>

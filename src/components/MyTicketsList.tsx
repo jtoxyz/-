@@ -13,6 +13,7 @@ import { getPaymentConfirmModes } from '@/lib/staffPaymentRpc';
 import type { PaymentConfirmMode } from '@/lib/staffPaymentScan';
 import PcBlockedTicket from '@/components/PcBlockedTicket';
 import SmartphoneOnlyNotice from '@/components/SmartphoneOnlyNotice';
+import NoRefundNotice from '@/components/NoRefundNotice';
 import { useIsPcDevice } from '@/hooks/useIsPcDevice';
 import { fetchIsStaffOrAdmin } from '@/lib/staffStatus';
 
@@ -320,6 +321,10 @@ export default function MyTicketsList() {
             受付で支払ったら、このボタンで受付のQRコードを読み取ってください（ログインし直す必要はありません）。
           </div>
         </div>
+      )}
+
+      {!loading && tickets.some((t) => t.status === 'reserved' && (t.payment_status === 'pending' || t.payment_status === 'paid')) && (
+        <NoRefundNotice style={{ marginBottom: 12 }} />
       )}
 
       {!loading && tickets.length > 0 && (
