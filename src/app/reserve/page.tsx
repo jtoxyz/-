@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Banknote, CalendarDays, MapPin, Ticket, TriangleAlert, UserRound } from 'lucide-react';
 import RichText from '@/components/RichText';
 import SmartphoneOnlyNotice from '@/components/SmartphoneOnlyNotice';
+import NoRefundNotice from '@/components/NoRefundNotice';
 import { supabase } from '@/lib/supabase';
 import { type PaymentVisitSlot, fetchSelectableVisitSlots, formatVisitSlot, visitSlotPlace, visitWindowNotice } from '@/lib/paymentVisit';
 import {
@@ -392,6 +393,7 @@ export default function AccountReservationPage() {
         )}
 
         <div style={{ display: 'grid', gap: 10, marginTop: 20 }}>
+          {event.payment_required && <NoRefundNotice />}
           {event.smartphone_only_ticket === true && <SmartphoneOnlyNotice />}
           <button type="button" className="btn btn-primary" onClick={reserve} disabled={!reservable || saving} aria-describedby={reserveBlocker ? 'reserve-blocker' : undefined}><Ticket size={18} aria-hidden="true" />{saving ? '処理中...' : '選択した枠を予約する'}</button>
           {reserveBlocker && !walkinAvailable && <p id="reserve-blocker" style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'center' }}>{reserveBlocker}</p>}
