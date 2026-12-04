@@ -37,6 +37,10 @@ function loginDeps(overrides: Partial<Parameters<typeof runAppLogin>[0]> = {}) {
       signIns.push(token)
       return { error: null }
     },
+    setSession: async () => {
+      calls.push('setSession')
+      return { error: null as unknown }
+    },
     replace: (url: string) => { replaced.push(url) },
     ...overrides,
   }
@@ -156,6 +160,10 @@ function deleteDeps(overrides: Partial<Parameters<typeof runAppDeleteAccount>[0]
     signInWithIdToken: async (token: string) => {
       calls.push('signIn:' + token)
       return { error: null }
+    },
+    setSession: async (access: string, refresh: string) => {
+      calls.push('setSession:' + access + ':' + refresh)
+      return { error: null as unknown }
     },
     signOuts: [async () => { calls.push('signOut') }],
     ...overrides,
@@ -296,4 +304,72 @@ test('削除:リレーの関数が読めなかったら、何も消さずに rel
   const { deps, calls } = deleteDeps({ relay: null })
   assert.equal(await runAppDeleteAccount(deps), 'error')
   assert.deepEqual(calls, ['relayFail'])
+})
+
+// ---- 審査用のアカウント(rv=1。Google の証明の代わりに、Supabase のセッションのトークンで入る。議事録は通らない) ----
+
+test('審査用(rv=1):setSession(access, refresh) で入ってから次へ。Google のログインは使わない', async () => {
+  const sessions: Array<[string, string]> = []
+  const { deps, calls, signIns } = loginDeps({
+    relay: fakeRelay({ token: 'sb-access', refreshToken: 'sb-refresh', review: true, rest: [] }),
+  })
+  deps.setSession = async (a: string, r: string) => { calls.push('setSession'); sessions.push([a, r]); return { error: null } }
+  assert.equal(await runAppLogin(deps), 'ok')
+  assert.deepEqual(sessions, [['sb-access', 'sb-refresh']])
+  assert.deepEqual(signIns, [])
+  assert.deepEqual(calls, ['setSession', 'relayNext'])
+})
+
+test('審査用で refresh トークンが無い → ログインせずに relayFail', async () => {
+  const { deps, calls, signIns } = loginDeps({ relay: fakeRelay({ token: 'sb-access', refreshToken: null, review: true, rest: [] }) })
+  assert.equal(await runAppLogin(deps), 'error')
+  assert.deepEqual(signIns, [])
+  assert.deepEqual(calls, ['relayFail'])
+})
+
+test('審査用で setSession が失敗・例外・返ってこない → relayFail', async () => {
+  for (const setSession of [
+    async () => ({ error: new Error('invalid') as unknown }),
+    async (): Promise<{ error: unknown }> => { throw new Error('network') },
+    () => new Promise<{ error: unknown }>(() => {}),
+  ]) {
+    const { deps, calls } = loginDeps({
+      relay: fakeRelay({ token: 'sb-access', refreshToken: 'sb-refresh', review: true, rest: [] }),
+      setSession,
+      timeoutMs: 10,
+    })
+    assert.equal(await runAppLogin(deps), 'error')
+    assert.deepEqual(calls, ['relayFail'])
+  }
+})
+
+test('審査用で合言葉が合わない → setSession を呼ばずに元のページへ', async () => {
+  const { deps, calls, replaced } = loginDeps({ relay: fakeRelay({ token: 'sb-access', refreshToken: 'sb-refresh', review: true, rest: [] }, false) })
+  assert.equal(await runAppLogin(deps), 'nonce-mismatch')
+  assert.deepEqual(calls, [])
+  assert.deepEqual(replaced, [NEXT])
+})
+
+test('Google のログイン(rv なし)は今までどおり signInWithIdToken。setSession は使わない', async () => {
+  const { deps, calls } = loginDeps({ relay: fakeRelay({ token: 'id-token', refreshToken: 'x', review: false }) })
+  assert.equal(await runAppLogin(deps), 'ok')
+  assert.deepEqual(calls, ['signIn', 'relayNext'])
+})
+
+test('削除(審査用):setSession で入り直してから消す', async () => {
+  const { deps, calls } = deleteDeps({ relay: fakeRelay({ token: 'sb-access', refreshToken: 'sb-refresh', review: true }) })
+  assert.equal(await runAppDeleteAccount(deps), 'deleted')
+  assert.deepEqual(calls, ['setSession:sb-access:sb-refresh', 'delete', 'signOut', 'relayNext'])
+})
+
+test('削除(審査用):setSession が失敗・refresh トークンが無い → 何も消さずに relayFail', async () => {
+  const failed = deleteDeps({
+    relay: fakeRelay({ token: 'sb-access', refreshToken: 'sb-refresh', review: true }),
+    setSession: async () => ({ error: new Error('invalid') as unknown }),
+  })
+  assert.equal(await runAppDeleteAccount(failed.deps), 'error')
+  assert.deepEqual(failed.calls, ['relayFail'])
+  const noRefresh = deleteDeps({ relay: fakeRelay({ token: 'sb-access', refreshToken: null, review: true }) })
+  assert.equal(await runAppDeleteAccount(noRefresh.deps), 'error')
+  assert.deepEqual(noRefresh.calls, ['relayFail'])
 })

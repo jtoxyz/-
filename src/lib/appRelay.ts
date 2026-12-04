@@ -10,11 +10,21 @@
 //
 // アカウントの削除も同じリレーで、予約の /app-delete-account → 議事録 /app-logout.html の順に通る。
 //
+// アプリの審査用のアカウント(Google を通さず、メールアドレスとパスワードで入る。がっけんぽ.jp の
+// docs/superpowers/specs/2026-12-05-review-login-design.md)は、Google の証明の代わりに、
+// がっけんぽ.jp の Worker が予約サイトの Supabase にパスワードでログインしてできた「セッションのトークン」
+// (# の t= が access、r= が refresh)と「審査用」の印(rv=1)が届く。そのときは supabase.auth.setSession で入る。
+// 審査用のログインのリレーは議事録を通らない(がっけんぽ.jp → 予約 → 元のページ)。
+//
 // ページ(src/app/app-login・src/app/app-logout・src/app/app-delete-account)は、本物の部品をここに渡すだけ。テストは偽物を渡す(appRelay.test.ts)。
 
 /** 「#」のあとを読んだ結果(app-shell-relay.js の parseRelayHash。next は がっけんぽ.jp の中のアドレスだけ。違えばホーム) */
 export type RelayState = {
   token: string | null;
+  /** 審査用のアカウントのときだけ:予約サイトの Supabase の refresh トークン(# の r=) */
+  refreshToken?: string | null;
+  /** 審査用のアカウントのときだけ true(# の rv=1)。token は Supabase の access トークン */
+  review?: boolean;
   nonce: string | null;
   next: string;
   rest: string[];
@@ -49,7 +59,7 @@ export type GakkenpoAppApi = RelayAppApi & {
    * 何も消さずに止まったとき(管理者・通信できない・準備前)は、理由の文言を持つ Error で失敗する。
    * 予約サイトの分は、削除のリレーの途中の /app-delete-account(runAppDeleteAccount)で消す。古い版の app-shell.js には無い
    */
-  deleteAccount?(returnUrl: string): Promise<void>;
+  deleteAccount?(returnUrl: string, options?: { password?: string }): Promise<void>;
   freshIdToken(): Promise<{ firebase: string } | null>;
   /**
    * この画面のログインが切れていて、アプリはログインしたままなら、アプリのログインでつなぎ直す(appReconnect.ts)。
@@ -87,6 +97,8 @@ export type AppLoginDeps = {
   cookie: string;
   /** 予約サイトの学生用クライアントで、Google の ID トークンを使ってログインする */
   signInWithIdToken(token: string): Promise<{ error: unknown }>;
+  /** 審査用のアカウント:予約サイトの学生用クライアントに、Supabase のセッションのトークンで入る(supabase.auth.setSession) */
+  setSession(accessToken: string, refreshToken: string): Promise<{ error: unknown }>;
   /** location.replace */
   replace(url: string): void;
   /** ログインを待つ長さ(ミリ秒)。通信が切れているときに、画面が止まったままにならないように */
@@ -104,6 +116,28 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIM
     timer = setTimeout(() => resolve(TIMED_OUT), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * # のトークンで予約サイトに入る。審査用(rv=1)なら setSession(refresh トークンが無ければ入らない)、
+ * そうでなければ Google の ID トークンで signInWithIdToken。入れたら true(エラー・例外・返ってこない → false)
+ */
+async function signInFromRelay(
+  state: RelayState,
+  deps: { signInWithIdToken(token: string): Promise<{ error: unknown }>; setSession(accessToken: string, refreshToken: string): Promise<{ error: unknown }> },
+  ms: number,
+): Promise<boolean> {
+  const token = state.token;
+  if (!token) return false;
+  if (state.review && !state.refreshToken) return false;
+  const refresh = state.refreshToken ?? '';
+  try {
+    const run = state.review ? () => deps.setSession(token, refresh) : () => deps.signInWithIdToken(token);
+    const result = await withTimeout(Promise.resolve().then(run), ms);
+    return result !== TIMED_OUT && !result.error;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -132,13 +166,8 @@ export async function runAppLogin(deps: AppLoginDeps): Promise<AppLoginResult> {
     return 'nonce-mismatch';
   }
 
-  try {
-    const result = await withTimeout(deps.signInWithIdToken(state.token), deps.timeoutMs ?? LOGIN_TIMEOUT_MS);
-    if (result === TIMED_OUT || result.error) {
-      app.relayFail();
-      return 'error';
-    }
-  } catch {
+  // 審査用(rv=1)は Supabase のセッションのトークンで、そうでなければ Google の ID トークンで入る
+  if (!(await signInFromRelay(state, deps, deps.timeoutMs ?? LOGIN_TIMEOUT_MS))) {
     app.relayFail();
     return 'error';
   }
@@ -189,6 +218,8 @@ export type AppDeleteAccountDeps = {
   hasSession(): Promise<boolean>;
   /** ログインが切れていたときに、# の Google の ID トークンで入り直す(/app-login と同じ。学生用クライアント) */
   signInWithIdToken(token: string): Promise<{ error: unknown }>;
+  /** 審査用のアカウント:# の Supabase のセッションのトークンで入り直す(/app-login と同じ。学生用クライアント) */
+  setSession(accessToken: string, refreshToken: string): Promise<{ error: unknown }>;
   /** 自分のアカウントを消す(rpc('delete_my_account'))。もう一度呼んでも失敗しない */
   deleteAccount(): Promise<{ error: unknown }>;
   /** 抜けるクライアント(予約サイトのクライアントと、アプリのブラウザ遠回りのログイン用のクライアント) */
@@ -207,6 +238,8 @@ export type AppDeleteAccountDeps = {
  *   3. # にトークン(がっけんぽ.jp の deleteAccount が選び直した Google の ID トークン)があれば、
  *      予約にログインが残っていても、必ずそのアカウントに入り直す(残っていたのが別の人のログインでも、その人を消さないように)。
  *      入り直せない → 何も消さずに relayFail。
+ *      審査用(rv=1)なら、Google の ID トークンの代わりに Supabase のセッションのトークン(t=・r=)で setSession して入り直す
+ *      (r= が無い → 何も消さずに relayFail)。
  *      トークンがない→ 今のログインのアカウントを消す。ログインもない → 消せたとは言えないので relayFail
  *   4. 自分のアカウントを消す(delete_my_account)。
  *      消せなかった(管理者・通信が切れた・返ってこない)→ relayFail。サインアウトもしない(もう一度やり直せるように)。
@@ -236,14 +269,9 @@ export async function runAppDeleteAccount(deps: AppDeleteAccountDeps): Promise<A
     return result;
   };
   if (state.token) {
-    // トークンがあれば、ログインが残っていても必ずその Google アカウントに入り直す(残っていた人を消さないように)
-    const token = state.token;
-    try {
-      const result = await withTimeout(Promise.resolve().then(() => deps.signInWithIdToken(token)), ms);
-      if (result === TIMED_OUT || result.error) return fail('error');
-    } catch {
-      return fail('error');
-    }
+    // トークンがあれば、ログインが残っていても必ずそのアカウントに入り直す(残っていた人を消さないように)。
+    // 審査用(rv=1)は Supabase のセッションのトークンで、そうでなければ Google の ID トークンで
+    if (!(await signInFromRelay(state, deps, ms))) return fail('error');
   } else {
     // トークンがない:今のログインのアカウントを消す。ログインもなければ、消せたとは言えない
     try {

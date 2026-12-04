@@ -14,6 +14,13 @@ export const ADMIN_DELETE_MESSAGE = '管理者のアカウントは、ここか�
 
 const GENERIC_ERROR = 'アカウントを削除できませんでした。時間をおいて、もう一度お試しください。';
 
+/**
+ * アプリの審査用のアカウント(パスワードのログイン)は、予約サイトのメニューからは消せない(パスワードの欄が無いため)。
+ * アプリのシェル(がっけんぽ.jp の app-shell.js)が、何も消さずに、この code の Error で
+ * 「がっけんぽ.jp の設定から消してください」と案内するので、その文言はそのまま出す
+ */
+export const REVIEW_PASSWORD_REQUIRED_CODE = 'review_password_required';
+
 export type SiteAccountDeleteDeps = {
   /** アプリの中で開いているか(isNativeApp) */
   inApp: boolean;
@@ -40,8 +47,12 @@ export async function deleteSiteAccount(deps: SiteAccountDeleteDeps): Promise<Si
     try {
       await appDelete.deleteAccount(deps.returnUrl);
       return { kind: 'app' };
-    } catch {
+    } catch (error) {
       // 予約サイトの分だけ消すと、がっけんぽ.jp などが残ったままになるので、ここで止めて知らせる
+      const e = error as { code?: unknown; message?: unknown } | null;
+      if (e && e.code === REVIEW_PASSWORD_REQUIRED_CODE && typeof e.message === 'string' && e.message) {
+        return { kind: 'error', message: e.message };
+      }
       return { kind: 'error', message: GENERIC_ERROR };
     }
   }

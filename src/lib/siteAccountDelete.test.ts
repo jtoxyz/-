@@ -81,3 +81,23 @@ test('消せたあとにサインアウトが失敗しても、消せたこと�
   const { value } = deps({ signOutLocal: async () => { throw new Error('x') } })
   assert.deepEqual(await deleteSiteAccount(value), { kind: 'deleted' })
 })
+
+test('deleteSiteAccount:審査用アカウントで review_password_required の文言はそのまま出す(何も消さない)', async () => {
+  const message = 'このアカウントは、がっけんぽ.jp のマイページの設定の「アカウントを削除」から、パスワードを入れて削除してください'
+  const { calls, value } = deps({
+    inApp: true,
+    app: { deleteAccount: async () => { calls.push('app.deleteAccount'); throw Object.assign(new Error(message), { code: 'review_password_required' }) } },
+  })
+  assert.deepEqual(await deleteSiteAccount(value), { kind: 'error', message })
+  assert.deepEqual(calls, ['app.deleteAccount'])
+})
+
+test('deleteSiteAccount:ほかのアプリの失敗は、今までどおり共通の文言', async () => {
+  const { value } = deps({
+    inApp: true,
+    app: { deleteAccount: async () => { throw Object.assign(new Error('内部の文言'), { code: 'other' }) } },
+  })
+  const result = await deleteSiteAccount(value)
+  assert.equal(result.kind, 'error')
+  assert.notEqual((result as { message: string }).message, '内部の文言')
+})

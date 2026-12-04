@@ -3,6 +3,8 @@
 // スマホアプリ(がっけんぽアプリ)で1回ログインしたときに、予約サイトにも入るためのページ(ログインのリレーの途中)。
 // がっけんぽ.jp が、Google のログインの証明(ID トークン)を「#」のあとに入れて、ここを開く。
 // ここで予約サイトにログインして、次のサイト(議事録)へ進む。手順は src/lib/appRelay.ts の runAppLogin。
+// アプリの審査用のアカウント(# に rv=1)は、Google の証明の代わりに予約サイトのセッションのトークンが届くので、setSession で入る
+// (審査用のリレーは議事録を通らず、ここから元のページへ戻る)。
 // 初めての人(まだ初回アカウント登録をしていない人)は、リレーが終わってから予約のタブを開いたときに、
 // いつもどおり /account/setup に案内される。
 import { useEffect, useState } from 'react';
@@ -34,6 +36,8 @@ export default function AppLoginPage() {
         hash: window.location.hash,
         cookie: document.cookie,
         signInWithIdToken: (token) => supabase.auth.signInWithIdToken({ provider: 'google', token }),
+        // 審査用のアカウント(# に rv=1):がっけんぽ.jp が予約サイトにパスワードでログインしてできたトークンで入る
+        setSession: (accessToken, refreshToken) => supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }),
         replace: (url) => window.location.replace(url),
       });
     })();

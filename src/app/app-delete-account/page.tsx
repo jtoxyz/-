@@ -41,6 +41,8 @@ export default function AppDeleteAccountPage() {
           return Boolean(data.session);
         },
         signInWithIdToken: (token) => supabase.auth.signInWithIdToken({ provider: 'google', token }),
+        // 審査用のアカウント(# に rv=1):がっけんぽ.jp が予約サイトにパスワードでログインしてできたトークンで入る
+        setSession: (accessToken, refreshToken) => supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }),
         deleteAccount: async () => {
           const { error } = await supabase.rpc('delete_my_account');
           return { error };
