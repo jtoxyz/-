@@ -2,18 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { BadgeCheck, ChartColumn, DoorOpen, LogIn, QrCode, RefreshCw, ScanLine, TriangleAlert } from 'lucide-react';
-import DailyPaymentQr from '@/components/payment/DailyPaymentQr';
-import DynamicPaymentQr from '@/components/payment/DynamicPaymentQr';
+import { BadgeCheck, ChartColumn, DoorOpen, LogIn, PackageCheck, RefreshCw, ScanLine, TriangleAlert } from 'lucide-react';
 import PaymentReceiveDesk from '@/components/payment/PaymentReceiveDesk';
+import TicketUseDesk from '@/components/payment/TicketUseDesk';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 import { useQueryParam } from '@/hooks/useQueryParam';
 import { formatJstDateTime } from '@/lib/jst';
 import { formatVisitSlot, visitSlotPlace } from '@/lib/paymentVisit';
-import { reissueLaneQr, staffDailyQr, staffLaneQr } from '@/lib/paymentQrRpc';
 import { supabase } from '@/lib/supabase';
-import { findPaymentTarget, getPaymentConfirmModes } from '@/lib/staffPaymentRpc';
+import { findPaymentTarget, getPaymentConfirmModes, getTicketUseModes, staffUseTicket } from '@/lib/staffPaymentRpc';
 import type { PaymentConfirmMode } from '@/lib/staffPaymentScan';
+import type { StaffUseResult, TicketUseConfirmMode } from '@/lib/staffTicketUse';
 
 type StaffEvent = { id: string; title: string; payment_required: boolean; is_public: boolean; starts_at: string | null; ends_at: string | null };
 
@@ -51,13 +50,10 @@ type Access =
   | { status: 'signed-out' }
   | { status: 'not-staff'; email: string }
   | { status: 'error'; message: string }
-  | { status: 'ok'; name: string | null; events: StaffEvent[] };
+  | { status: 'ok'; name: string | null; isAdmin: boolean; events: StaffEvent[] };
 
-type Tab = 'stats' | 'dynamic' | 'daily' | 'receive';
+type Tab = 'stats' | 'receive' | 'use';
 
-const fetchLaneQr = staffLaneQr(supabase);
-const reissueQr = reissueLaneQr(supabase);
-const fetchDailyQr = staffDailyQr(supabase);
 const STATS_REFRESH_MS = 30_000;
 
 const n = (value: number | string | null | undefined) => Number(value ?? 0);
@@ -67,6 +63,11 @@ export default function StaffPage() {
   const [eventId, setEventId] = useState('');
   const [tab, setTab] = useState<Tab>('stats');
   const [modes, setModes] = useState<Record<string, PaymentConfirmMode>>({});
+  const [useModes, setUseModes] = useState<Record<string, TicketUseConfirmMode>>({});
+  // 受取QR（?u=）から開いたときの受付結果。受取受付を最初に開くときだけ使う
+  const u = useQueryParam('u');
+  const [initialUse, setInitialUse] = useState<StaffUseResult | null>(null);
+  const useHandled = useRef(false);
   // 予約QR（?r=）から開いたときの照合結果。受付画面を最初に開くときだけ使う
   const r = useQueryParam('r');
   const [pendingQuery, setPendingQuery] = useState<string | null>(null);
@@ -98,9 +99,13 @@ export default function StaffPage() {
       return;
     }
     const events = (eventData as StaffEvent[] | null) || [];
-    const loadedModes = await getPaymentConfirmModes(supabase, events.map((e) => e.id));
+    const [loadedModes, loadedUseModes] = await Promise.all([
+      getPaymentConfirmModes(supabase, events.map((e) => e.id)),
+      getTicketUseModes(supabase, events.map((e) => e.id)),
+    ]);
     setModes(loadedModes);
-    setAccess({ status: 'ok', name: status.display_name, events });
+    setUseModes(loadedUseModes);
+    setAccess({ status: 'ok', name: status.display_name, isAdmin: Boolean(status.is_admin), events });
     setEventId((current) => current || events[0]?.id || '');
   }, []);
 
@@ -124,7 +129,24 @@ export default function StaffPage() {
     setTab('receive');
   }, [access.status, r]);
 
-  const login = r ? `/login?next=${encodeURIComponent(`/staff?r=${encodeURIComponent(r)}`)}` : '/login?next=%2Fstaff';
+  // 受取QR（/staff?u=…）で開かれたら、アクセス確認のあとに1回だけ受け付けて、その企画の受取受付を開く
+  useLoadEffect(async () => {
+    if (access.status !== 'ok' || !u || useHandled.current) return;
+    useHandled.current = true;
+    const result = await staffUseTicket(supabase, null, u);
+    if (result.error !== null || !result.data) {
+      setScanError(result.error ?? '受取QRを確認できませんでした。');
+      return;
+    }
+    const found = result.data;
+    if ('event_id' in found && access.events.some((e) => e.id === found.event_id)) setEventId(found.event_id);
+    setInitialUse(found);
+    setTab('use');
+  }, [access.status, u]);
+
+  const login = u
+    ? `/login?next=${encodeURIComponent(`/staff?u=${encodeURIComponent(u)}`)}`
+    : r ? `/login?next=${encodeURIComponent(`/staff?r=${encodeURIComponent(r)}`)}` : '/login?next=%2Fstaff';
 
   if (access.status === 'checking') {
     return <div style={{ textAlign: 'center', padding: 64 }} role="status"><div className="loading-spinner" /><p style={{ color: 'var(--text-secondary)' }}>スタッフ情報を確認しています...</p></div>;
@@ -136,7 +158,7 @@ export default function StaffPage() {
         <BadgeCheck size={44} aria-hidden="true" style={{ color: 'var(--color-primary)', marginBottom: 10 }} />
         <h1 style={{ fontSize: '1.5rem', marginBottom: 8 }}>スタッフ用画面</h1>
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 20 }}>
-          自治会などの担当スタッフが、支払いQRの表示と受付状況の確認に使います。登録された大学Googleアカウントでログインしてください。
+          自治会などの担当スタッフが、支払い受付・受取受付と受付状況の確認に使います。登録された大学Googleアカウントでログインしてください。
         </p>
         <Link href={login} className="btn btn-primary"><LogIn size={18} aria-hidden="true" />ログインする</Link>
       </div>
@@ -164,12 +186,11 @@ export default function StaffPage() {
   const isStaffMode = event ? modes[event.id] === 'staff' : false;
   const tabs: { id: Tab; label: string; icon: typeof ChartColumn; enabled: boolean }[] = [
     { id: 'stats', label: '受付状況', icon: ChartColumn, enabled: true },
+    { id: 'use', label: '受取受付', icon: PackageCheck, enabled: useModes[event?.id ?? ''] === 'staff' },
     { id: 'receive', label: '支払い受付', icon: ScanLine, enabled: Boolean(event?.payment_required) && isStaffMode },
-    { id: 'dynamic', label: '動的QR', icon: QrCode, enabled: Boolean(event?.payment_required) && !isStaffMode },
-    { id: 'daily', label: '1日QR', icon: QrCode, enabled: Boolean(event?.payment_required) && !isStaffMode },
   ];
   const activeTab = tabs.find((t) => t.id === tab && t.enabled) ? tab : 'stats';
-  const hasReceiveTab = tabs.some((t) => t.id === 'receive' && t.enabled);
+  const hasReceiveTab = tabs.some((t) => (t.id === 'receive' || t.id === 'use') && t.enabled);
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto' }}>
@@ -179,7 +200,7 @@ export default function StaffPage() {
           <h1 style={{ fontSize: '1.5rem' }}>スタッフ用画面</h1>
         </div>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', lineHeight: 1.7 }}>
-          {access.name ? `${access.name}さん、` : ''}担当している企画の支払いQRと受付状況を確認できます。企画の設定は表示されません。{hasReceiveTab ? '支払い受付では、読み取った予約者の氏名・学籍番号が表示されます。' : '予約者の個人情報は表示されません。'}
+          {access.name ? `${access.name}さん、` : ''}担当している企画の支払い受付・受取受付と受付状況の確認ができます。企画の設定は表示されません。{hasReceiveTab ? '支払い受付・受取受付では、読み取った予約者の氏名・学籍番号が表示されます。' : '予約者の個人情報は表示されません。'}
         </p>
 
         {access.events.length === 0 ? (
@@ -187,7 +208,7 @@ export default function StaffPage() {
         ) : (
           <div className="form-group" style={{ marginTop: 16, marginBottom: 0 }}>
             <label className="form-label" htmlFor="staff-event">企画</label>
-            <select id="staff-event" className="form-input" value={eventId} onChange={(e) => { setEventId(e.target.value); setPendingQuery(null); }}>
+            <select id="staff-event" className="form-input" value={eventId} onChange={(e) => { setEventId(e.target.value); setPendingQuery(null); setInitialUse(null); }}>
               {access.events.map((row) => (
                 <option key={row.id} value={row.id}>{row.title}{row.is_public ? '' : '（非公開）'}</option>
               ))}
@@ -213,7 +234,7 @@ export default function StaffPage() {
                 role="tab"
                 aria-selected={activeTab === id}
                 className={`admin-tab ${activeTab === id ? 'active' : ''}`}
-                onClick={() => { setTab(id); setPendingQuery(null); }}
+                onClick={() => { setTab(id); setPendingQuery(null); setInitialUse(null); }}
               >
                 <Icon size={16} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: 6 }} />{label}
               </button>
@@ -222,25 +243,16 @@ export default function StaffPage() {
 
           <div className="glass-card" role="tabpanel">
             {activeTab === 'stats' && <EventStats event={event} />}
+            {activeTab === 'use' && (
+              <>
+                <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>受取受付</h2>
+                <TicketUseDesk key={event.id} client={supabase} eventId={event.id} isAdmin={access.isAdmin} initialResult={initialUse} />
+              </>
+            )}
             {activeTab === 'receive' && (
               <>
                 <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>支払い受付</h2>
                 <PaymentReceiveDesk key={event.id} client={supabase} eventId={event.id} isAdmin={false} initialQuery={pendingQuery} />
-              </>
-            )}
-            {activeTab === 'dynamic' && (
-              <>
-                <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>動的支払いQR</h2>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: 1.7, marginBottom: 12 }}>
-                  このスマホ・タブレット専用の一回限りのQRです。学生が読み取ると、この端末だけ次のQRに切り替わります。複数の端末で同時に開けます。
-                </p>
-                <DynamicPaymentQr eventId={event.id} fetchQr={fetchLaneQr} reissueQr={reissueQr} />
-              </>
-            )}
-            {activeTab === 'daily' && (
-              <>
-                <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>1日支払いQR</h2>
-                <DailyPaymentQr eventId={event.id} eventTitle={event.title} mode="staff" issue={fetchDailyQr} />
               </>
             )}
           </div>

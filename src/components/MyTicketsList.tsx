@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { CalendarDays, CircleCheckBig, CircleX, Clock3, Ticket, Tickets } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
@@ -13,8 +13,12 @@ import { getPaymentConfirmModes } from '@/lib/staffPaymentRpc';
 import type { PaymentConfirmMode } from '@/lib/staffPaymentScan';
 import PcBlockedTicket from '@/components/PcBlockedTicket';
 import SmartphoneOnlyNotice from '@/components/SmartphoneOnlyNotice';
+import NoRefundNotice from '@/components/NoRefundNotice';
 import { useIsPcDevice } from '@/hooks/useIsPcDevice';
 import { fetchIsStaffOrAdmin } from '@/lib/staffStatus';
+
+// 係が支払いQRを読んだかを確かめる間隔
+const STAFF_PAYMENT_POLL_MS = 2000;
 
 type MyTicket = {
   reservation_id: string;
@@ -127,6 +131,12 @@ export default function MyTicketsList() {
   const [error, setError] = useState<string | null>(null);
   const [isStaffOrAdmin, setIsStaffOrAdmin] = useState(false);
   const isPc = useIsPcDevice();
+  const ticketsRef = useRef<MyTicket[]>([]);
+  useEffect(() => {
+    ticketsRef.current = tickets;
+  }, [tickets]);
+  // 係が支払いQRを読んで受領したら、その場で「支払いを受け付けました」に切り替える
+  const [paidNotices, setPaidNotices] = useState<{ eventTitle: string; totalYen: number | null; reservationIds: string[] }[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -149,7 +159,8 @@ export default function MyTicketsList() {
         setError(null);
         setTickets(loaded);
         const pendingIds = loaded.filter((t) => t.payment_status === 'pending').map((t) => t.reservation_id);
-        const pendingEventIds = [...new Set(loaded.filter((t) => t.payment_status === 'pending').map((t) => t.event_id))];
+        // 支払い済みの予約も、係の取消で未払いに戻ることがあるので方式を取っておく
+        const pendingEventIds = [...new Set(loaded.filter((t) => t.payment_status === 'pending' || t.payment_status === 'paid').map((t) => t.event_id))];
         const [loadedVisits, loadedModes] = await Promise.all([
           fetchMyVisitSlots(pendingIds),
           getPaymentConfirmModes(supabase, pendingEventIds),
@@ -173,6 +184,15 @@ export default function MyTicketsList() {
   }, []);
 
   const isStaffMode = (t: MyTicket) => modes[t.event_id] === 'staff';
+  // 係が読む方式で見張る予約：未払い（受領を待つ）と、この画面を開いている間に受領された予約（係の取消を待つ）だけ。
+  // 前から支払い済みの予約は見張らない（開いているだけで通信し続けないように）
+  const paidHereIds = new Set(paidNotices.flatMap((n) => n.reservationIds));
+  const watchIds = tickets
+    .filter((t) => t.status === 'reserved' && isStaffMode(t)
+      && (t.payment_status === 'pending' || (t.payment_status === 'paid' && paidHereIds.has(t.reservation_id))))
+    .map((t) => t.reservation_id)
+    .sort()
+    .join(',');
   const unpaid = tickets.filter((t) => t.status === 'reserved' && t.payment_status === 'pending');
   // 受付の係が確認する企画ごとに、未払いの予約をまとめて1枚のQRにする
   // スマホ限定の企画では、一般の学生がPCで開いたときに受付で見せるQRを出さない（スタッフ・管理者は除く）
@@ -190,6 +210,55 @@ export default function MyTicketsList() {
       totalYen: priced.length > 0 ? priced.reduce((sum, t) => sum + (t.ticket_option_price_yen ?? 0), 0) : null,
     };
   });
+
+  useEffect(() => {
+    if (!watchIds) return;
+    let stopped = false;
+    const refresh = async () => {
+      if (stopped || document.visibilityState !== 'visible') return;
+      const { data, error: rpcError } = await supabase.rpc('get_my_tickets');
+      if (stopped || rpcError || !Array.isArray(data)) return;
+      const loaded = data as MyTicket[];
+      const before = new Map(ticketsRef.current.map((t) => [t.reservation_id, t.payment_status]));
+      const nowPaid = loaded.filter((t) => before.get(t.reservation_id) === 'pending' && t.payment_status === 'paid');
+      const backToPending = new Set(
+        loaded.filter((t) => before.get(t.reservation_id) === 'paid' && t.payment_status === 'pending').map((t) => t.reservation_id),
+      );
+      const changed = loaded.length !== ticketsRef.current.length
+        || loaded.some((t) => {
+          const prev = ticketsRef.current.find((p) => p.reservation_id === t.reservation_id);
+          return !prev || prev.payment_status !== t.payment_status || prev.status !== t.status;
+        });
+      if (!changed) return;
+      if (nowPaid.length > 0) {
+        const byEvent = new Map<string, { eventTitle: string; totalYen: number | null; reservationIds: string[] }>();
+        for (const t of nowPaid) {
+          const prev = byEvent.get(t.event_id);
+          const price = t.ticket_option_price_yen ?? null;
+          byEvent.set(t.event_id, {
+            eventTitle: t.event_title,
+            totalYen: price == null ? prev?.totalYen ?? null : (prev?.totalYen ?? 0) + price,
+            reservationIds: [...(prev?.reservationIds ?? []), t.reservation_id],
+          });
+        }
+        try { navigator.vibrate?.(200); } catch { /* 振動できない端末は何もしない */ }
+        setPaidNotices((list) => [...list, ...byEvent.values()]);
+      }
+      // 係が受領を取り消したら「支払いを受け付けました」を消し、受付で見せるQRに戻す
+      if (backToPending.size > 0) {
+        setPaidNotices((list) => list.filter((n) => !n.reservationIds.some((id) => backToPending.has(id))));
+      }
+      setTickets(loaded);
+    };
+    const id = setInterval(() => void refresh(), STAFF_PAYMENT_POLL_MS);
+    const onVisible = () => void refresh();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [watchIds]);
 
   return (
     <section id="my-tickets" className="glass-card" style={{ marginBottom: 28, borderColor: 'var(--card-border-hover)' }}>
@@ -216,6 +285,27 @@ export default function MyTicketsList() {
         <div style={{ marginBottom: 12 }}><PcBlockedTicket what="受付で見せるQR" /></div>
       )}
 
+      {paidNotices.map((notice, i) => (
+        <div
+          key={`${i}-${notice.eventTitle}`}
+          role="status"
+          style={{
+            marginBottom: 12, padding: '16px 14px', borderRadius: 12, textAlign: 'center',
+            border: '3px solid var(--color-success)', background: 'var(--color-success-bg)',
+          }}
+        >
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '1.3rem', fontWeight: 900 }}>
+            <CircleCheckBig size={28} style={{ color: 'var(--color-success)' }} aria-hidden="true" />支払いを受け付けました
+          </div>
+          <div style={{ marginTop: 6, fontWeight: 700 }}>
+            {notice.eventTitle}{notice.totalYen != null ? `（${formatYen(notice.totalYen)}）` : ''}
+          </div>
+          <div style={{ marginTop: 6, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            受け取るときは、下のチケットを開いて受取QRを見せてください。
+          </div>
+        </div>
+      ))}
+
       {!loading && receptionCards.length > 0 && (
         <div style={{ display: 'grid', gap: 12, marginBottom: 12 }}>
           {receptionCards.map((card) => (
@@ -231,6 +321,10 @@ export default function MyTicketsList() {
             受付で支払ったら、このボタンで受付のQRコードを読み取ってください（ログインし直す必要はありません）。
           </div>
         </div>
+      )}
+
+      {!loading && tickets.some((t) => t.status === 'reserved' && (t.payment_status === 'pending' || t.payment_status === 'paid')) && (
+        <NoRefundNotice style={{ marginBottom: 12 }} />
       )}
 
       {!loading && tickets.length > 0 && (

@@ -109,6 +109,8 @@ export default function AdminEditEventPage({ id }: { id: string }) {
   const [paymentRequired, setPaymentRequired] = useState(false);
   // 列がまだ無い環境では null のまま。その間は選択肢を出さず、保存にも含めない
   const [paymentConfirmMode, setPaymentConfirmMode] = useState<PaymentConfirmMode | null>(null);
+  // 受取の確認方式。列がまだ無い環境では null のまま（選択肢を出さず、保存にも含めない）
+  const [ticketUseConfirmMode, setTicketUseConfirmMode] = useState<'student' | 'staff' | null>(null);
   const [paymentVisitRequired, setPaymentVisitRequired] = useState(false);
   const [paymentVisitWindowDays, setPaymentVisitWindowDays] = useState<number | null>(1);
   const [surveyAfterUseUrl, setSurveyAfterUseUrl] = useState('');
@@ -163,6 +165,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
         setSurveyAfterUseEnabled(data.survey_after_use_enabled ?? false);
         setPaymentRequired(data.payment_required ?? false);
         setPaymentConfirmMode(data.payment_confirm_mode ?? null);
+        setTicketUseConfirmMode(data.ticket_use_confirm_mode ?? null);
         setPaymentVisitRequired(data.payment_visit_required ?? false);
         setPaymentVisitWindowDays(data.payment_visit_window_days === undefined ? 1 : data.payment_visit_window_days);
         setSurveyAfterUseUrl(data.survey_after_use_url || '');
@@ -545,6 +548,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
       use_button_enabled: useButtonEnabled,
       ticket_reveal_minutes: Math.min(60, Math.max(1, parseInt(ticketRevealMinutes, 10) || 5)),
       smartphone_only_ticket: smartphoneOnlyTicket,
+      ...(ticketUseConfirmMode ? { ticket_use_confirm_mode: ticketUseConfirmMode } : {}),
       allowed_email_domains: domainsArray,
       slot_selection_mode: slotSelectionMode,
       survey_after_reservation_enabled: surveyAfterReservationEnabled,
@@ -1276,6 +1280,38 @@ export default function AdminEditEventPage({ id }: { id: string }) {
                   </label>
                 </div>
 
+                {ticketUseConfirmMode && (
+                  <div className="form-group" style={{ marginLeft: '24px' }}>
+                    <label className="form-label">受取の確認方法</label>
+                    <div style={{ display: 'grid', gap: '8px', marginTop: '4px' }}>
+                      <label className="form-checkbox-label">
+                        <input
+                          type="radio"
+                          name="ticketUseConfirmMode"
+                          className="form-checkbox"
+                          checked={ticketUseConfirmMode === 'student'}
+                          onChange={() => setTicketUseConfirmMode('student')}
+                          disabled={saving}
+                        />
+                        予約者が自分で「使用する」を押す（今まで）
+                      </label>
+                      <label className="form-checkbox-label">
+                        <input
+                          type="radio"
+                          name="ticketUseConfirmMode"
+                          className="form-checkbox"
+                          checked={ticketUseConfirmMode === 'staff'}
+                          onChange={() => setTicketUseConfirmMode('staff')}
+                          disabled={saving}
+                        />
+                        受取の係がQRを読む（予約者はチケット画面のQRを見せるだけ）
+                      </label>
+                    </div>
+                    <span className="form-hint">係が読む方式では、スタッフ用画面の「受取受付」で予約者の受取QRを読むと、その場で使用済みになります。当日トラブルがあれば「今まで」に戻すと、予約者のボタンがすぐ使えるようになります。どちらの方式でも上の「使用する」を有効にし、各開催枠の使用時間内である必要があります。</span>
+                  </div>
+                )}
+
+                {ticketUseConfirmMode !== 'staff' && (
                 <div className="form-group" style={{ marginLeft: '24px', maxWidth: 220 }}>
                   <label className="form-label" htmlFor="ticketRevealMinutesEdit">使用後に「使用しました」を表示する時間（分）</label>
                   <input
@@ -1290,6 +1326,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
                   />
                   <span className="form-hint">「使用する」を押した後、受付確認用の「使用しました」画面をこの時間だけ表示します。過ぎると「使用済み」の表示だけになります（1〜60分）。</span>
                 </div>
+                )}
 
                 <div className="form-group" style={{ marginLeft: '24px' }}>
                   <label className="form-checkbox-label">
@@ -1438,7 +1475,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
                       onChange={() => setPaymentConfirmMode('student_scan')}
                       disabled={saving}
                     />
-                    学生がQRを読む（今まで）
+                    学生が受付のQRを読む（旧方式）
                   </label>
                   <label className="form-checkbox-label">
                     <input
@@ -1449,7 +1486,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
                       onChange={() => setPaymentConfirmMode('staff')}
                       disabled={saving}
                     />
-                    受付の係が確認する（係が学生のQRをスキャナーで読む）
+                    受付の係が確認する（係が学生のQRを読む・標準）
                   </label>
                 </div>
               </div>
