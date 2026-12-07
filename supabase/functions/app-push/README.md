@@ -14,6 +14,13 @@
 
 文面は `dayNotices.ts`(テストは `dayNotices.test.ts`)。送る相手は DB の関数 `app_push_due_day_notices`。
 
+### 管理者へのお知らせ(がっけんぽ.jp で通報が来たとき)
+
+がっけんぽ.jp の Worker(osu-gakkenpo/shic-portal の `worker/app/reports.js`)が、通報を受け取ったときに呼ぶ。
+cron とは別の合言葉 `APP_PUSH_ALERT_SECRET` をヘッダー `x-alert-secret` で送る。本文は `{ kind: 'admin_alert', emails, title, body, url }`(`adminAlert.ts`)。
+送る端末は、DB の関数 `app_push_devices_for_emails`(マイグレーション `20261206000100`)が、予約サイトにそのメールアドレスでログインしたことのある端末から選ぶ。
+新企画・予約のお知らせのオン・オフとは関係なく届く。同じ通報で2回送らないのは、がっけんぽ.jp の側で決めている。
+
 ## 動かし始める手順(Firebase の鍵を用意してから)
 
 1. Firebase コンソール → プロジェクトの設定 → サービス アカウント → 「新しい秘密鍵を生成」で JSON をダウンロードする
@@ -21,6 +28,7 @@
 2. Supabase → Edge Functions → Secrets に次の2つを入れる
    - `FCM_SERVICE_ACCOUNT`:ダウンロードした JSON の中身をそのまま
    - `APP_PUSH_CRON_SECRET`:32文字くらいのでたらめな文字列
+   - `APP_PUSH_ALERT_SECRET`:別の32文字くらいのでたらめな文字列(管理者へのお知らせ用。がっけんぽ.jp の Worker の秘密の値 `APP_PUSH_ALERT_SECRET` にも同じものを入れる)
 3. 同じ合言葉を Vault に入れ、10分おきに呼ぶ(SQL エディタで1回だけ。`pg_net` が必要):
 
 ```sql

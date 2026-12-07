@@ -4,15 +4,19 @@
 //   2. 開始が近づいた予約(24時間前・1時間前) → その予約をした本人の端末へ
 //   3. 当日のお知らせ → その予約をした本人の端末へ
 //        支払いの受付時間(その日の朝8:00・1時間前。支払いがまだの予約だけ)、開催日の朝8:00
+//   4. 管理者へのお知らせ(通報が来たとき) → がっけんぽ.jp の Worker から頼まれたときだけ。管理者の端末へ(adminAlert.ts)
 //
 // 送るのは Firebase Cloud Messaging(FCM。無料・通数の上限なし)。iPhone も Android も FCM を通す。
 // 必要なシークレット(Supabase の Edge Functions → Secrets):
 //   FCM_SERVICE_ACCOUNT … Firebase のサービスアカウントの鍵(JSON をそのまま)。無ければ何もしないで終わる
 //   APP_PUSH_CRON_SECRET … pg_cron から呼ぶときの合言葉(16文字以上)。ヘッダー x-cron-secret で受け取る
+//   APP_PUSH_ALERT_SECRET … がっけんぽ.jp から管理者へのお知らせを頼むときの合言葉(16文字以上。cron とは別)。
+//                           ヘッダー x-alert-secret で受け取る。無ければ管理者へのお知らせは断る
 // 送る相手の選び方はデータベースの関数(app_push_due_new_events / app_push_due_reminders / app_push_due_day_notices)。
 // 個人情報(氏名・学籍番号)は通知に入れない。企画名と時刻だけ。
 import { createClient } from 'npm:@supabase/supabase-js@2.108.2';
 import { dayNoticeMessage } from './dayNotices.ts';
+import { parseAdminAlert } from './adminAlert.ts';
 
 const RESERVATION_ORIGIN = 'https://xn--0kq264i.xn--v8jk7cufve.jp'; // 予約.がっけんぽ.jp
 // 支払いの受付場所が空のときの既定の場所。src/lib/config.ts の PAYMENT_ROOM_LABEL と同じ値にしておく
@@ -87,7 +91,45 @@ async function sendOne(sa: ServiceAccount, accessToken: string, token: string, t
   return 'error';
 }
 
+// 管理者へのお知らせ(がっけんぽ.jp から。通報が来たとき)。同じ通報で2回送らないのは、がっけんぽ.jp の側で決めている
+async function handleAdminAlert(req: Request): Promise<Response> {
+  let input: unknown = null;
+  try { input = await req.json(); } catch { /* 下で断る */ }
+  const alert = parseAdminAlert(input);
+  if (typeof alert === 'string') return json({ error: alert }, 400);
+
+  const saRaw = Deno.env.get('FCM_SERVICE_ACCOUNT');
+  if (!saRaw) return json({ skipped: 'FCM_SERVICE_ACCOUNT が未設定です' });
+  const sa = JSON.parse(saRaw) as ServiceAccount;
+  const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+  const { data: devices, error } = await db.rpc('app_push_devices_for_emails', { p_emails: alert.emails });
+  if (error) throw error;
+  const list = (devices ?? []) as Device[];
+  if (!list.length) return json({ ok: true, sent: 0, devices: 0 });
+
+  const accessToken = await googleAccessToken(sa);
+  const stats = { sent: 0, gone: 0, errors: 0, devices: list.length };
+  const gone: string[] = [];
+  for (const d of list) {
+    const r = await sendOne(sa, accessToken, d.token, alert.title, alert.body, alert.url);
+    if (r === 'ok') stats.sent++;
+    else if (r === 'gone') { gone.push(d.token); stats.gone++; }
+    else stats.errors++;
+  }
+  if (gone.length) {
+    await db.from('app_push_devices').update({ disabled_at: new Date().toISOString() }).in('token', gone);
+  }
+  return json({ ok: true, ...stats });
+}
+
 Deno.serve(async (req) => {
+  // がっけんぽ.jp から(合言葉は cron とは別のもの)
+  const alertSecret = Deno.env.get('APP_PUSH_ALERT_SECRET') ?? '';
+  if (req.headers.has('x-alert-secret')) {
+    if (alertSecret.length < 16 || req.headers.get('x-alert-secret') !== alertSecret) return json({ error: 'forbidden' }, 403);
+    return await handleAdminAlert(req);
+  }
+
   const secret = Deno.env.get('APP_PUSH_CRON_SECRET') ?? '';
   if (secret.length < 16 || req.headers.get('x-cron-secret') !== secret) return json({ error: 'forbidden' }, 403);
 
