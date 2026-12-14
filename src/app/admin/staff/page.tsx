@@ -17,8 +17,13 @@ type StaffRow = {
   note: string | null;
   is_active: boolean;
   created_at: string;
-  staff_event_access: { event_id: string }[];
+  // がっけんぽ名簿からの自動登録（列がまだ無い環境では undefined）
+  source?: 'manual' | 'gakkenpo';
+  sync_groups?: string[];
+  staff_event_access: { event_id: string; auto_group?: string | null }[];
 };
+
+const SYNC_GROUP_LABELS: Record<string, string> = { cafeteria: '学食企画' };
 
 /** 学籍番号（例: 24B123。先頭の s は省略可）。大学Googleアカウントのメールアドレスは s + 小文字の学籍番号 + @STUDENT_EMAIL_DOMAIN */
 const STUDENT_NUMBER_PATTERN = /^s?([0-9]{2}[a-z][0-9]{3})$/i;
@@ -94,7 +99,7 @@ export default function AdminStaffPage() {
   const load = async () => {
     const [eventResult, staffResult] = await Promise.all([
       supabase.from('events').select('id,title,is_public,starts_at').order('created_at', { ascending: false }),
-      supabase.from('staff_members').select('id,email,display_name,note,is_active,created_at,staff_event_access(event_id)').order('created_at', { ascending: true }),
+      supabase.from('staff_members').select('*,staff_event_access(*)').order('created_at', { ascending: true }),
     ]);
     if (eventResult.error) setError(eventResult.error.message);
     else setEvents((eventResult.data as EventItem[]) || []);
@@ -212,7 +217,10 @@ export default function AdminStaffPage() {
   };
 
   const removeStaff = async (row: StaffRow) => {
-    if (!confirm(`${row.display_name || staffLabel(row.email)} をスタッフから外しますか？担当企画の割り当ても消えます。`)) return;
+    const fromRoster = (row.sync_groups ?? []).length > 0
+      ? '\nこの人はがっけんぽ名簿の担当から自動で登録されています。名簿の担当が残っている間は、次の同期（10分以内）でまた登録されます。'
+      : '';
+    if (!confirm(`${row.display_name || staffLabel(row.email)} をスタッフから外しますか？担当企画の割り当ても消えます。${fromRoster}`)) return;
     setSaving(row.id);
     const { error: deleteError } = await supabase.from('staff_members').delete().eq('id', row.id);
     if (deleteError) setError(deleteError.message);
@@ -241,6 +249,7 @@ export default function AdminStaffPage() {
             <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, fontSize: '0.88rem' }}>
               スタッフは大学Googleアカウントでログインします。その人の学籍番号だけ入れれば登録できます（例：24B123）。
               氏名は自動で入ります。まだこのサイトにログインしたことがない人は、本人が初めてログインしたときに入ります。
+              がっけんぽ名簿で担当が「学食企画」の委員は、自動でスタッフに登録され、学食企画に指定した企画に割り当てられます（10分おきに同期）。
             </p>
           </div>
 
@@ -296,11 +305,19 @@ export default function AdminStaffPage() {
                       <div style={{ minWidth: 0 }}>
                         <strong>{row.display_name || staffLabel(row.email)}</strong>
                         {!row.is_active && <span className="badge badge-secondary" style={{ marginLeft: 8 }}>停止中</span>}
+                        {(row.sync_groups ?? []).map((group) => (
+                          <span key={group} className="badge badge-success" style={{ marginLeft: 8 }}>名簿の担当：{SYNC_GROUP_LABELS[group] ?? group}</span>
+                        ))}
                         <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', wordBreak: 'break-all' }}>学籍番号：{staffLabel(row.email)}</div>
                         {row.note && <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 2 }}>{row.note}</div>}
                         <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
                           担当：{before.length > 0 ? before.map(eventTitle).join('、') : 'なし'}
                         </div>
+                        {row.staff_event_access.some((a) => a.auto_group) && (
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                            自動：{row.staff_event_access.filter((a) => a.auto_group).map((a) => eventTitle(a.event_id)).join('、')}（がっけんぽ名簿の担当から。外しても次の同期で戻ります）
+                          </div>
+                        )}
                       </div>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => void toggleActive(row)} disabled={saving === row.id}>
