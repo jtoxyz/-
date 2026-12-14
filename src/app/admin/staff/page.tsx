@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { IdCard, Plus, Save, Trash2, TriangleAlert } from 'lucide-react';
 import AdminNav from '@/components/AdminNav';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
@@ -79,6 +79,12 @@ export default function AdminStaffPage() {
   // 追加フォーム
   const [studentNumber, setStudentNumber] = useState('');
   const [displayName, setDisplayName] = useState('');
+  // 表示名を自分で書き換えたか（書き換えていなければ、学籍番号から見つけた氏名を入れる）
+  const displayNameEdited = useRef(false);
+  const lookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lookupSeq = useRef(0);
+  // 学籍番号から見つけた氏名。undefined: まだ調べていない / null: 見つからない
+  const [foundName, setFoundName] = useState<string | null | undefined>(undefined);
   const [note, setNote] = useState('');
   const [newEvents, setNewEvents] = useState<string[]>([]);
 
@@ -109,6 +115,23 @@ export default function AdminStaffPage() {
   useLoadEffect(() => {
     if (!authLoading && user) return load();
   }, [authLoading, user]);
+
+  // 学籍番号を入れたら、サイトに登録済みの氏名を探して表示名に入れる
+  const changeStudentNumber = (value: string) => {
+    setStudentNumber(value);
+    if (lookupTimer.current) clearTimeout(lookupTimer.current);
+    const seq = ++lookupSeq.current;
+    setFoundName(undefined);
+    if (!displayNameEdited.current) setDisplayName('');
+    if (!studentNumberToEmail(value)) return;
+    lookupTimer.current = setTimeout(async () => {
+      const { data, error: lookupError } = await supabase.rpc('admin_lookup_student_name', { p_student_number: value });
+      if (seq !== lookupSeq.current) return;
+      const name = !lookupError && typeof data === 'string' && data.trim() ? data.trim() : null;
+      setFoundName(name);
+      if (!displayNameEdited.current) setDisplayName(name ?? '');
+    }, 300);
+  };
 
   const addStaff = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -142,9 +165,11 @@ export default function AdminStaffPage() {
     }
     setStudentNumber('');
     setDisplayName('');
+    displayNameEdited.current = false;
+    setFoundName(undefined);
     setNote('');
     setNewEvents([]);
-    setNotice(`${staffLabel(cleanEmail)} をスタッフに追加しました。`);
+    setNotice(`${displayName.trim() || staffLabel(cleanEmail)} をスタッフに追加しました。`);
     setSaving(null);
     await load();
   };
@@ -214,7 +239,8 @@ export default function AdminStaffPage() {
               動的支払いQR・1日支払いQR・受付状況（予約数・受付数・支払い数などの人数）を使えます。企画の編集や予約者の氏名などの個人情報は見られません。
             </p>
             <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, fontSize: '0.88rem' }}>
-              スタッフは大学Googleアカウントでログインします。その人の学籍番号を登録してください（例：24B123）。
+              スタッフは大学Googleアカウントでログインします。その人の学籍番号だけ入れれば登録できます（例：24B123）。
+              氏名は自動で入ります。まだこのサイトにログインしたことがない人は、本人が初めてログインしたときに入ります。
             </p>
           </div>
 
@@ -226,11 +252,21 @@ export default function AdminStaffPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
               <div className="form-group">
                 <label className="form-label" htmlFor="staff-student-number">学籍番号</label>
-                <input id="staff-student-number" className="form-input" required value={studentNumber} maxLength={20} onChange={(e) => setStudentNumber(e.target.value)} placeholder="24B123" autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+                <input id="staff-student-number" className="form-input" required value={studentNumber} maxLength={20} onChange={(e) => changeStudentNumber(e.target.value)} placeholder="24B123" autoComplete="off" autoCapitalize="characters" spellCheck={false} />
               </div>
               <div className="form-group">
-                <label className="form-label" htmlFor="staff-name">表示名（任意）</label>
-                <input id="staff-name" className="form-input" value={displayName} maxLength={100} onChange={(e) => setDisplayName(e.target.value)} placeholder="例：自治会 山田" />
+                <label className="form-label" htmlFor="staff-name">表示名（自動で入ります）</label>
+                <input
+                  id="staff-name"
+                  className="form-input"
+                  value={displayName}
+                  maxLength={100}
+                  onChange={(e) => { setDisplayName(e.target.value); displayNameEdited.current = e.target.value.trim() !== ''; }}
+                  placeholder="学籍番号を入れると自動で入ります"
+                />
+                {foundName === null && !displayName.trim() && (
+                  <span className="form-hint">まだこのサイトにログインしたことがない人です。空欄のまま登録すれば、本人が初めてログインしたときに氏名が入ります。</span>
+                )}
               </div>
             </div>
             <div className="form-group">
