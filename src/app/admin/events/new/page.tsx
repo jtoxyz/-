@@ -101,6 +101,9 @@ export default function AdminNewEventPage() {
   const [useButtonEnabled, setUseButtonEnabled] = useState(false);
   const [ticketRevealMinutes, setTicketRevealMinutes] = useState('5');
   const [smartphoneOnlyTicket, setSmartphoneOnlyTicket] = useState(true);
+  // がっけんぽ名簿の学食担当を自動で割り当てるか。触るまでは企画名に「学食」が入っているかで決める
+  const [autoStaffCafeteriaChoice, setAutoStaffCafeteriaChoice] = useState<boolean | null>(null);
+  const autoStaffCafeteria = autoStaffCafeteriaChoice ?? title.includes('学食');
 
   // Allowed domains
   const [allowedDomains, setAllowedDomains] = useState('ge.osaka-sandai.ac.jp');
@@ -348,6 +351,7 @@ export default function AdminNewEventPage() {
       use_button_enabled: useButtonEnabled,
       ticket_reveal_minutes: Math.min(60, Math.max(1, parseInt(ticketRevealMinutes, 10) || 5)),
       smartphone_only_ticket: smartphoneOnlyTicket,
+      ...(autoStaffCafeteria ? { auto_staff_group: 'cafeteria' } : {}),
       allowed_email_domains: domainsArray,
       slot_selection_mode: slotSelectionMode,
       survey_after_reservation_enabled: surveyAfterReservationEnabled,
@@ -1071,6 +1075,23 @@ export default function AdminNewEventPage() {
                 </div>
               </>
             )}
+          </div>
+
+          {/* Section: 自動スタッフ割り当て（がっけんぽ名簿） */}
+          <div className="glass-card" style={{ marginBottom: '24px' }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-checkbox-label">
+                <input
+                  type="checkbox"
+                  className="form-checkbox"
+                  checked={autoStaffCafeteria}
+                  onChange={(e) => setAutoStaffCafeteriaChoice(e.target.checked)}
+                  disabled={saving}
+                />
+                学食企画（がっけんぽ名簿の担当「学食企画」の委員を、自動でスタッフに割り当てる）
+              </label>
+              <span className="form-hint" style={{ marginLeft: '28px' }}>名簿は議事録アプリと同期していて、10分おきに反映されます。担当を外れた人は自動でこの企画のスタッフから外れます。手で割り当てたスタッフはそのまま残ります。</span>
+            </div>
           </div>
 
           {/* Section: Surveys */}

@@ -96,6 +96,8 @@ export default function AdminEditEventPage({ id }: { id: string }) {
   const [useButtonEnabled, setUseButtonEnabled] = useState(false);
   const [ticketRevealMinutes, setTicketRevealMinutes] = useState('5');
   const [smartphoneOnlyTicket, setSmartphoneOnlyTicket] = useState(true);
+  // がっけんぽ名簿の学食担当を自動で割り当てるか。列がまだ無い環境では null（項目を出さず、保存にも含めない）
+  const [autoStaffCafeteria, setAutoStaffCafeteria] = useState<boolean | null>(null);
 
   // Allowed domains
   const [allowedDomains, setAllowedDomains] = useState('');
@@ -153,6 +155,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
         setUseButtonEnabled(data.use_button_enabled ?? false);
         setTicketRevealMinutes(String(data.ticket_reveal_minutes ?? 5));
         setSmartphoneOnlyTicket(data.smartphone_only_ticket ?? true);
+        setAutoStaffCafeteria(data.auto_staff_group === undefined ? null : data.auto_staff_group === 'cafeteria');
         setAllowedDomains(Array.isArray(data.allowed_email_domains) ? data.allowed_email_domains.join(', ') : 'ge.osaka-sandai.ac.jp');
         setSlotSelectionMode(data.slot_selection_mode === 'multiple' ? 'multiple' : 'single');
         
@@ -548,6 +551,7 @@ export default function AdminEditEventPage({ id }: { id: string }) {
       use_button_enabled: useButtonEnabled,
       ticket_reveal_minutes: Math.min(60, Math.max(1, parseInt(ticketRevealMinutes, 10) || 5)),
       smartphone_only_ticket: smartphoneOnlyTicket,
+      ...(autoStaffCafeteria !== null ? { auto_staff_group: autoStaffCafeteria ? 'cafeteria' : null } : {}),
       ...(ticketUseConfirmMode ? { ticket_use_confirm_mode: ticketUseConfirmMode } : {}),
       allowed_email_domains: domainsArray,
       slot_selection_mode: slotSelectionMode,
@@ -1348,6 +1352,27 @@ export default function AdminEditEventPage({ id }: { id: string }) {
               </>
             )}
           </div>
+
+          {autoStaffCafeteria !== null && (
+            <>
+          {/* Section: 自動スタッフ割り当て（がっけんぽ名簿） */}
+          <div className="glass-card" style={{ marginBottom: '24px' }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-checkbox-label">
+                <input
+                  type="checkbox"
+                  className="form-checkbox"
+                  checked={autoStaffCafeteria === true}
+                  onChange={(e) => setAutoStaffCafeteria(e.target.checked)}
+                  disabled={saving}
+                />
+                学食企画（がっけんぽ名簿の担当「学食企画」の委員を、自動でスタッフに割り当てる）
+              </label>
+              <span className="form-hint" style={{ marginLeft: '28px' }}>名簿は議事録アプリと同期していて、10分おきに反映されます。担当を外れた人は自動でこの企画のスタッフから外れます。手で割り当てたスタッフはそのまま残ります。</span>
+            </div>
+          </div>
+            </>
+          )}
 
           {/* Section: Surveys */}
           <div className="glass-card" style={{ marginBottom: '24px' }}>
