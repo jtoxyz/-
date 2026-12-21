@@ -7,7 +7,7 @@ import { useLoadEffect } from '@/hooks/useLoadEffect';
 import { formatJstShort, isoToJstTime } from '@/lib/jst';
 import { getTicketUseSummary, staffReceiveAndUseTicket, staffUndoTicketUse } from '@/lib/staffPaymentRpc';
 import { looksLikeImeInput, reservationTokenFromScan } from '@/lib/staffPaymentScan';
-import { ticketUseViewFromResult, type StaffUseResult, type TicketUseSummary, type TicketUseView } from '@/lib/staffTicketUse';
+import { recentUseTags, ticketUseViewFromResult, type StaffUseResult, type TicketKind, type TicketUseSummary, type TicketUseView, type UseAction } from '@/lib/staffTicketUse';
 import { DeskBand, type DeskNotice } from './PaymentDeskView';
 import QrCameraScanner from './QrCameraScanner';
 
@@ -28,6 +28,31 @@ function buzz(ok: boolean) {
   } catch {
     // 振動できない端末は何もしない
   }
+}
+
+// 券の種類・受け付けた内容の色（どの結果の背景の上でも読めるよう、白地の札にする）
+const KIND_COLOR: Record<TicketKind, string> = { 予約券: '#1d4ed8', 当日券: '#c2410c' };
+const ACTION_COLOR: Record<UseAction, string> = { 受取: '#15803d', 支払い: '#7c3aed', '支払い＋受取': '#0f766e', 未払い: '#b91c1c' };
+
+function Tag({ text, color, large }: { text: string; color: string; large?: boolean }) {
+  return (
+    <span
+      style={{
+        display: 'inline-block',
+        background: '#ffffff',
+        color,
+        border: `2px solid ${color}`,
+        borderRadius: 999,
+        padding: large ? '3px 12px' : '0 8px',
+        fontSize: large ? '1rem' : '0.8rem',
+        fontWeight: 800,
+        lineHeight: 1.6,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {text}
+    </span>
+  );
 }
 
 /** 読み取り結果の大きな表示。緑は「渡してよい」、赤は「渡さない」 */
@@ -59,6 +84,12 @@ function UseResultPanel({
         marginBottom: 14,
       }}
     >
+      {(view.ticketKind || view.action) && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }} aria-label="券の種類と受け付けた内容">
+          {view.ticketKind && <Tag large text={view.ticketKind} color={KIND_COLOR[view.ticketKind]} />}
+          {view.action && <Tag large text={view.action} color={ACTION_COLOR[view.action]} />}
+        </div>
+      )}
       <div style={{ fontSize: '1.5rem', fontWeight: 900, lineHeight: 1.35 }}>
         {view.headline.split('　').map((part) => <div key={part}>{part}</div>)}
       </div>
@@ -311,9 +342,13 @@ export default function TicketUseDesk({
         )}
         {recentUndoable.length > 0 && (
           <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 4 }} aria-label="直前の受取">
-            {recentUndoable.map((item) => (
+            {recentUndoable.map((item) => {
+              const tags = recentUseTags(item);
+              return (
               <li key={item.reservation_id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '6px 4px', fontSize: '0.95rem' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>{isoToJstTime(item.used_at)}</span>
+                {tags.ticketKind && <Tag text={tags.ticketKind} color={KIND_COLOR[tags.ticketKind]} />}
+                <Tag text={tags.action} color={ACTION_COLOR[tags.action]} />
                 <span>
                   {item.student_name ?? '（氏名なし）'}
                   {item.student_number ? `（${item.student_number}）` : ''}
@@ -332,7 +367,8 @@ export default function TicketUseDesk({
                   取消
                 </button>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </div>

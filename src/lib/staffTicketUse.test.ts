@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { staffTicketUseQrUrl, ticketUseViewFromResult, type StaffUseResult } from './staffTicketUse.ts'
+import { recentUseTags, staffTicketUseQrUrl, ticketUseViewFromResult, type StaffUseResult } from './staffTicketUse.ts'
 
 const time = (iso: string | null) => (iso ? iso.slice(11, 16) : '')
 
@@ -131,4 +131,32 @@ test('未払いが複数あるときは件数も出す', () => {
   )
   assert.match(v.headline, /200円/)
   assert.match(v.detail ?? '', /2件分/)
+})
+
+test('結果に券の種類（予約券・当日券）と、今回受け付けた内容（受取・支払い・支払い＋受取）を付ける', () => {
+  const at = '2026-12-02T12:15:00+09:00'
+  const used = ticketUseViewFromResult({ ...base, status: 'used_now', used_at: at, ticket_type: 'reservation' }, time)
+  assert.equal(used.ticketKind, '予約券')
+  assert.equal(used.action, '受取')
+
+  const both = ticketUseViewFromResult({ ...base, status: 'used_now', used_at: at, ticket_type: 'walkin', paid_now: true, amount_yen: 100 }, time)
+  assert.equal(both.ticketKind, '当日券')
+  assert.equal(both.action, '支払い＋受取')
+
+  const payOnly = ticketUseViewFromResult({ ...base, status: 'not_yet', ticket_type: 'walkin', paid_now: true, amount_yen: 100 }, time)
+  assert.equal(payOnly.action, '支払い')
+
+  const unpaid = ticketUseViewFromResult({ ...base, status: 'unpaid', payment_status: 'pending', ticket_type: 'walkin', amount_yen: 100, can_receive: true }, time)
+  assert.equal(unpaid.ticketKind, '当日券')
+  assert.equal(unpaid.action, '未払い')
+
+  const refused = ticketUseViewFromResult({ ...base, status: 'ended' }, time)
+  assert.equal(refused.ticketKind, null)
+  assert.equal(refused.action, null)
+})
+
+test('直前の一覧の行にも券の種類と受け付けた内容を付ける', () => {
+  assert.deepEqual(recentUseTags({ ticket_type: 'walkin', paid_same_day: true }), { ticketKind: '当日券', action: '支払い＋受取' })
+  assert.deepEqual(recentUseTags({ ticket_type: 'reservation', paid_same_day: false }), { ticketKind: '予約券', action: '受取' })
+  assert.deepEqual(recentUseTags({}), { ticketKind: null, action: '受取' })
 })

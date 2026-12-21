@@ -17,6 +17,8 @@ type Base = {
   /** 係がこの読み取りで代金を受け取った（受取時間前なら status は not_yet のまま） */
   paid_now?: boolean
   amount_yen?: number | null
+  /** 予約券か当日券か（staff_receive_and_use_ticket が付ける） */
+  ticket_type?: 'reservation' | 'walkin'
 }
 
 export type StaffUseResult =
@@ -47,6 +49,9 @@ export type TicketUseSummary = {
     used_at: string
     by_me: boolean
     used_by_name: string | null
+    ticket_type?: 'reservation' | 'walkin'
+    /** 受取と同じ日に支払った（＝その場で支払い＋受取） */
+    paid_same_day?: boolean
   }[]
 }
 
@@ -68,18 +73,33 @@ export type TicketUseView = {
   canReceive: boolean
   /** 受け取る（受け取った）金額。分からないときは null */
   amountYen: number | null
+  /** 券の種類。分からないときは null */
+  ticketKind: TicketKind | null
+  /** 今回の読み取りで受け付けた内容（未払いは「未払い」）。何も受け付けていなければ null */
+  action: UseAction | null
+}
+
+export type TicketKind = '予約券' | '当日券'
+export type UseAction = '受取' | '支払い' | '支払い＋受取' | '未払い'
+
+const kindOf = (type: string | null | undefined): TicketKind | null =>
+  type === 'walkin' ? '当日券' : type === 'reservation' ? '予約券' : null
+
+/** 直前の受取一覧の1行に付ける、券の種類と受け付けた内容 */
+export function recentUseTags(row: { ticket_type?: string | null; paid_same_day?: boolean }): { ticketKind: TicketKind | null; action: UseAction } {
+  return { ticketKind: kindOf(row.ticket_type), action: row.paid_same_day ? '支払い＋受取' : '受取' }
 }
 
 /**
  * 読み取り結果を係向けの表示にする。time は日本時間の「HH:mm」に直す関数（呼び出し側で渡す）。
  * 「渡してよい」は used_now のときだけ。
  */
-export function ticketUseViewFromResult(
+function baseUseView(
   result: StaffUseResult,
   time: (iso: string | null) => string,
   /** 日付つきの表示（例「12/3(木) 12:10」）。受取日が違う券の案内に使う。省略時は time */
   dateTime: (iso: string | null) => string = time,
-): TicketUseView {
+): Omit<TicketUseView, 'ticketKind' | 'action'> {
   const empty = { studentName: null, studentNumber: null, optionLabel: null, reservationId: null, canReceive: false, amountYen: null }
   switch (result.status) {
     case 'not_found':
@@ -186,4 +206,23 @@ export function ticketUseViewFromResult(
         ...person,
       }
   }
+}
+
+/**
+ * 読み取り結果を係向けの表示にする。time は日本時間の「HH:mm」に直す関数（呼び出し側で渡す）。
+ * 「渡してよい」は used_now のときだけ。券の種類（予約券・当日券）と、今回受け付けた内容も付ける。
+ */
+export function ticketUseViewFromResult(
+  result: StaffUseResult,
+  time: (iso: string | null) => string,
+  dateTime: (iso: string | null) => string = time,
+): TicketUseView {
+  const view = baseUseView(result, time, dateTime)
+  if (result.status === 'not_found' || result.status === 'other_event') return { ...view, ticketKind: null, action: null }
+  const action: UseAction | null =
+    result.status === 'used_now' ? (result.paid_now ? '支払い＋受取' : '受取')
+      : result.status === 'not_yet' && result.paid_now ? '支払い'
+        : view.canReceive ? '未払い'
+          : null
+  return { ...view, ticketKind: kindOf(result.ticket_type), action }
 }
