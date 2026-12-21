@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { BadgeCheck, ChartColumn, DoorOpen, LogIn, PackageCheck, RefreshCw, ScanLine, TriangleAlert } from 'lucide-react';
+import { BadgeCheck, Banknote, ChartColumn, DoorOpen, LogIn, RefreshCw, ScanLine, TriangleAlert } from 'lucide-react';
 import PaymentReceiveDesk from '@/components/payment/PaymentReceiveDesk';
 import TicketUseDesk from '@/components/payment/TicketUseDesk';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
@@ -52,7 +52,7 @@ type Access =
   | { status: 'error'; message: string }
   | { status: 'ok'; name: string | null; isAdmin: boolean; events: StaffEvent[] };
 
-type Tab = 'stats' | 'receive' | 'use';
+type Tab = 'stats' | 'receive' | 'scan';
 
 const STATS_REFRESH_MS = 30_000;
 
@@ -61,12 +61,14 @@ const n = (value: number | string | null | undefined) => Number(value ?? 0);
 export default function StaffPage() {
   const [access, setAccess] = useState<Access>({ status: 'checking' });
   const [eventId, setEventId] = useState('');
-  const [tab, setTab] = useState<Tab>('stats');
+  // null は「まだ選んでいない」：QRを読む画面があればそれ、なければ受付状況を開く
+  const [tab, setTab] = useState<Tab | null>(null);
   const [modes, setModes] = useState<Record<string, PaymentConfirmMode>>({});
   const [useModes, setUseModes] = useState<Record<string, TicketUseConfirmMode>>({});
   // 受取QR（?u=）から開いたときの受付結果。受取受付を最初に開くときだけ使う
   const u = useQueryParam('u');
   const [initialUse, setInitialUse] = useState<StaffUseResult | null>(null);
+  const [initialToken, setInitialToken] = useState<string | null>(null);
   const useHandled = useRef(false);
   // 予約QR（?r=）から開いたときの照合結果。受付画面を最初に開くときだけ使う
   const r = useQueryParam('r');
@@ -109,10 +111,18 @@ export default function StaffPage() {
     setEventId((current) => current || events[0]?.id || '');
   }, []);
 
-  // 受付QR（/staff?r=…）で開かれたら、アクセス確認のあとに1回だけ照合して、その企画の受付画面を開く
+  // 受付QR（/staff?r=…）で開かれたら、アクセス確認のあとに1回だけ照合する。
+  // 係が受取も受け付ける企画なら「QRを読む」画面に、そうでなければ支払い受付画面に出す
   useLoadEffect(async () => {
     if (access.status !== 'ok' || !r || scanHandled.current) return;
     scanHandled.current = true;
+    const scanned = await staffReceiveAndUseTicket(supabase, null, r, false);
+    if (scanned.error === null && scanned.data && scanned.data.status !== 'not_found' && scanned.data.status !== 'other_event') {
+      setInitialUse(scanned.data);
+      setInitialToken(r);
+      setTab('scan');
+      return;
+    }
     const result = await findPaymentTarget(supabase, null, r);
     if (result.error !== null) {
       setScanError(result.error);
@@ -141,7 +151,8 @@ export default function StaffPage() {
     const found = result.data;
     if ('event_id' in found && access.events.some((e) => e.id === found.event_id)) setEventId(found.event_id);
     setInitialUse(found);
-    setTab('use');
+    setInitialToken(u);
+    setTab('scan');
   }, [access.status, u]);
 
   const login = u
@@ -184,13 +195,18 @@ export default function StaffPage() {
 
   const event = access.events.find((row) => row.id === eventId);
   const isStaffMode = event ? modes[event.id] === 'staff' : false;
+  // 係が受取を受け付ける企画が1つでもあれば「QRを読む」を出す。企画はQRから決まるので選ばなくてよい
+  const scanEvents = access.events.filter((e) => useModes[e.id] === 'staff');
+  const scanSummaryEventId = (event && useModes[event.id] === 'staff' ? event.id : scanEvents[0]?.id) ?? '';
   const tabs: { id: Tab; label: string; icon: typeof ChartColumn; enabled: boolean }[] = [
+    { id: 'scan', label: 'QRを読む', icon: ScanLine, enabled: scanEvents.length > 0 },
     { id: 'stats', label: '受付状況', icon: ChartColumn, enabled: true },
-    { id: 'use', label: '受取受付', icon: PackageCheck, enabled: useModes[event?.id ?? ''] === 'staff' },
-    { id: 'receive', label: '支払い受付', icon: ScanLine, enabled: Boolean(event?.payment_required) && isStaffMode },
+    // 支払いだけを係が受け付ける企画（受取は予約者が自分で使う方式）だけ、別の支払い受付を出す
+    { id: 'receive', label: '支払い受付', icon: Banknote, enabled: Boolean(event?.payment_required) && isStaffMode && useModes[event?.id ?? ''] !== 'staff' },
   ];
-  const activeTab = tabs.find((t) => t.id === tab && t.enabled) ? tab : 'stats';
-  const hasReceiveTab = tabs.some((t) => (t.id === 'receive' || t.id === 'use') && t.enabled);
+  const firstTab = tabs.find((t) => t.enabled)?.id ?? 'stats';
+  const activeTab = tab && tabs.find((t) => t.id === tab && t.enabled) ? tab : firstTab;
+  const hasReceiveTab = tabs.some((t) => (t.id === 'receive' || t.id === 'scan') && t.enabled);
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto' }}>
@@ -200,20 +216,10 @@ export default function StaffPage() {
           <h1 style={{ fontSize: '1.5rem' }}>スタッフ用画面</h1>
         </div>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', lineHeight: 1.7 }}>
-          {access.name ? `${access.name}さん、` : ''}担当している企画の支払い受付・受取受付と受付状況の確認ができます。企画の設定は表示されません。{hasReceiveTab ? '支払い受付・受取受付では、読み取った予約者の氏名・学籍番号が表示されます。' : '予約者の個人情報は表示されません。'}
+          {access.name ? `${access.name}さん、` : ''}担当している企画の支払い・受け取りの受付と、受付状況の確認ができます。企画の設定は表示されません。{hasReceiveTab ? 'QRを読むと、予約者の氏名・学籍番号が表示されます。' : '予約者の個人情報は表示されません。'}
         </p>
-
-        {access.events.length === 0 ? (
+        {access.events.length === 0 && (
           <p style={{ marginTop: 16, color: 'var(--text-secondary)' }}>担当している企画はまだありません。委員会の管理者に割り当てを依頼してください。</p>
-        ) : (
-          <div className="form-group" style={{ marginTop: 16, marginBottom: 0 }}>
-            <label className="form-label" htmlFor="staff-event">企画</label>
-            <select id="staff-event" className="form-input" value={eventId} onChange={(e) => { setEventId(e.target.value); setPendingQuery(null); setInitialUse(null); }}>
-              {access.events.map((row) => (
-                <option key={row.id} value={row.id}>{row.title}{row.is_public ? '' : '（非公開）'}</option>
-              ))}
-            </select>
-          </div>
         )}
       </div>
 
@@ -234,7 +240,7 @@ export default function StaffPage() {
                 role="tab"
                 aria-selected={activeTab === id}
                 className={`admin-tab ${activeTab === id ? 'active' : ''}`}
-                onClick={() => { setTab(id); setPendingQuery(null); setInitialUse(null); }}
+                onClick={() => { setTab(id); setPendingQuery(null); setInitialUse(null); setInitialToken(null); }}
               >
                 <Icon size={16} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: 6 }} />{label}
               </button>
@@ -242,11 +248,29 @@ export default function StaffPage() {
           </div>
 
           <div className="glass-card" role="tabpanel">
+            {/* QRを読む画面は企画をQRから決めるので、企画の選択は受付状況・支払い受付でだけ出す（担当が1つなら出さない） */}
+            {activeTab !== 'scan' && access.events.length > 1 && (
+              <div className="form-group" style={{ marginBottom: 16 }}>
+                <label className="form-label" htmlFor="staff-event">企画</label>
+                <select id="staff-event" className="form-input" value={eventId} onChange={(e) => { setEventId(e.target.value); setPendingQuery(null); setInitialUse(null); }}>
+                  {access.events.map((row) => (
+                    <option key={row.id} value={row.id}>{row.title}{row.is_public ? '' : '（非公開）'}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             {activeTab === 'stats' && <EventStats event={event} />}
-            {activeTab === 'use' && (
+            {activeTab === 'scan' && (
               <>
-                <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>受取受付</h2>
-                <TicketUseDesk key={event.id} client={supabase} eventId={event.id} isAdmin={access.isAdmin} initialResult={initialUse} initialToken={initialUse ? u : null} />
+                <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>QRを読む（支払い・受け取り）</h2>
+                <TicketUseDesk
+                  client={supabase}
+                  eventId={null}
+                  summaryEventId={scanSummaryEventId}
+                  isAdmin={access.isAdmin}
+                  initialResult={initialUse}
+                  initialToken={initialToken}
+                />
               </>
             )}
             {activeTab === 'receive' && (

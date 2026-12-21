@@ -13,8 +13,8 @@ import QrCameraScanner from './QrCameraScanner';
 
 // QrCameraScanner はこの2つが変わるとカメラを起動し直すので、固定の文字列にしておく
 const CAMERA_FALLBACK_HINT = '下の入力欄でUSBスキャナーを使って読んでください。';
-const CAMERA_REJECT_HINT = '受取QRではありません。予約者のチケット画面に出ているQRコードを写してください。';
-const NOT_A_QR_MESSAGE = '受取QRを読んでください（学籍番号・氏名では探せません）';
+const CAMERA_REJECT_HINT = '予約のQRではありません。予約者のチケット画面に出ているQRコードを写してください。';
+const NOT_A_QR_MESSAGE = '予約者のチケット画面のQRを読んでください（学籍番号・氏名では探せません）';
 const IME_MESSAGE = '日本語入力がオンになっています。半角英数に切り替えてから、もう一度読んでください';
 const BUSY_MESSAGE = '処理中です。もう一度読んでください';
 const SUMMARY_REFRESH_MS = 30_000;
@@ -81,7 +81,7 @@ function UseResultPanel({
           style={{ width: '100%', marginTop: 14, fontSize: '1.15rem', padding: '16px 18px', background: '#16a34a', borderColor: '#16a34a' }}
         >
           <Banknote size={22} aria-hidden="true" />
-          {receiving ? '受け付けています…' : `${view.amountYen == null ? '代金' : `${view.amountYen}円`}を受け取った（支払い＋受取）`}
+          {receiving ? '受け付けています…' : `${view.amountYen == null ? '代金' : `${view.amountYen}円`}を受け取った`}
         </button>
       )}
       <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
@@ -105,12 +105,16 @@ function UseResultPanel({
 export default function TicketUseDesk({
   client,
   eventId,
+  summaryEventId,
   isAdmin,
   initialResult,
   initialToken,
 }: {
   client: SupabaseClient;
-  eventId: string;
+  /** 読み取る企画。null なら担当しているどの企画のQRでも受け付ける（企画はQRから決まる） */
+  eventId: string | null;
+  /** 下の集計（受取済み人数）を出す企画。読み取ったQRの企画に切り替わる */
+  summaryEventId: string;
   isAdmin: boolean;
   /** /staff?u=… から開いたとき、ページ側で受け付けた結果（最初の表示に使う） */
   initialResult?: StaffUseResult | null;
@@ -130,16 +134,19 @@ export default function TicketUseDesk({
   const [summary, setSummary] = useState<TicketUseSummary | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [summaryEvent, setSummaryEvent] = useState(() =>
+    initialResult && 'event_id' in initialResult && initialResult.status !== 'other_event' ? initialResult.event_id : summaryEventId,
+  );
 
   const loadSummary = useCallback(async () => {
-    const res = await getTicketUseSummary(client, eventId);
+    const res = await getTicketUseSummary(client, summaryEvent);
     if (res.error !== null) {
       setSummaryError(res.error);
       return;
     }
     setSummaryError(null);
     setSummary(res.data ?? null);
-  }, [client, eventId]);
+  }, [client, summaryEvent]);
 
   useLoadEffect(() => loadSummary(), [loadSummary]);
 
@@ -182,7 +189,9 @@ export default function TicketUseDesk({
     const next = ticketUseViewFromResult(res.data, toTime, toDateTime);
     setView(next);
     buzz(next.tone === 'success');
-    if (res.data.status === 'used_now') void loadSummary();
+    const scanned = res.data;
+    if ('event_id' in scanned && scanned.status !== 'other_event' && scanned.event_id !== summaryEvent) setSummaryEvent(scanned.event_id);
+    else if (scanned.status === 'used_now') void loadSummary();
   };
 
   const receive = () => {
@@ -218,7 +227,7 @@ export default function TicketUseDesk({
   return (
     <div>
       <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: 1.7, marginBottom: 12 }}>
-        予約者のチケット画面のQRを読むと、その場で使用済みになります。<strong>緑の「受取OK」が出た人にだけ</strong>渡してください。予約者の画面も自動で「使用しました」に変わります。まだ支払っていない人（当日券など）は黄色で金額が出るので、代金を受け取ってからボタンを押すと、支払いと受取をまとめて受け付けます。
+        予約者のチケット画面のQRを読むだけで、支払いも受け取りもここで受け付けます（企画を選ぶ必要はありません）。<strong>緑の「受取OK」が出た人にだけ</strong>渡してください。まだ支払っていない人は黄色で金額が出るので、代金を受け取ってからボタンを押してください。
       </p>
 
       <button
@@ -228,7 +237,7 @@ export default function TicketUseDesk({
         disabled={working !== null}
         style={{ width: '100%', fontSize: '1.15rem', padding: '16px 18px', marginBottom: 12 }}
       >
-        <Camera size={22} aria-hidden="true" />カメラで受取QRを読む
+        <Camera size={22} aria-hidden="true" />カメラでQRを読む
       </button>
 
       <div style={{ position: 'relative', marginBottom: 14 }}>

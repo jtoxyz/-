@@ -14,12 +14,15 @@ type Base = {
   use_ends_at: string | null
   /** 受取時間外などで使用済みにできず、支払いの受領も取り消したとき（staff_receive_and_use_ticket） */
   payment_not_taken?: boolean
+  /** 係がこの読み取りで代金を受け取った（受取時間前なら status は not_yet のまま） */
+  paid_now?: boolean
+  amount_yen?: number | null
 }
 
 export type StaffUseResult =
   | { status: 'not_found' }
   | { status: 'other_event'; event_id: string; event_title: string }
-  | (Base & { status: 'used_now'; used_at: string; paid_now?: boolean; amount_yen?: number | null })
+  | (Base & { status: 'used_now'; used_at: string })
   | (Base & {
       status: 'already_used'
       used_at: string | null
@@ -27,7 +30,7 @@ export type StaffUseResult =
       used_by_self: boolean
       used_by_name: string | null
     })
-  | (Base & { status: 'unpaid'; payment_status: string | null; amount_yen?: number | null; can_receive?: boolean })
+  | (Base & { status: 'unpaid'; payment_status: string | null; pending_count?: number; can_receive?: boolean })
   | (Base & { status: 'cancelled' | 'blocked' | 'not_ready' | 'not_yet' | 'ended' })
 
 export type TicketUseSummary = {
@@ -126,7 +129,10 @@ export function ticketUseViewFromResult(
         return {
           tone: 'warning',
           headline: `未払いです　${yen(result.amount_yen)}を受け取ってください`,
-          detail: '代金を受け取ったら下のボタンを押してください。支払いと受取をまとめて受け付けます（まだ渡さないでください）',
+          detail: [
+            (result.pending_count ?? 1) > 1 ? `この人のこの企画の未払い${result.pending_count}件分です。` : '',
+            '代金を受け取ったら下のボタンを押してください。受取時間内なら、そのまま受取OKになります（まだ渡さないでください）',
+          ].join(''),
           ...person,
           canReceive: true,
           amountYen: result.amount_yen ?? null,
@@ -145,6 +151,19 @@ export function ticketUseViewFromResult(
     case 'not_ready':
       return { tone: 'warning', headline: '受取はまだ始まっていません', detail: notTaken('管理画面で受取（チケットの使用）が停止・未開始になっています'), ...person }
     case 'not_yet':
+      if (result.paid_now) {
+        return {
+          tone: 'warning',
+          headline: '支払いを受け付けました　まだ渡さないでください',
+          detail: [
+            `${yen(result.amount_yen)}を受け取りました。`,
+            result.slot_label ? `「${result.slot_label}」の券です。` : '',
+            result.use_starts_at ? `${dateTime(result.use_starts_at)} から受け取れます。その時間にもう一度QRを読んでください` : '',
+          ].join(''),
+          ...person,
+          amountYen: result.amount_yen ?? null,
+        }
+      }
       // 別の日の券（例：2日目の券を1日目に持ってきた）もここに入る。使用済みにはしていないので、その日にまた来れば受け取れる
       return {
         tone: 'danger',

@@ -114,3 +114,21 @@ test('受取時間外で代金を受け取らなかったときは、その旨�
   assert.equal(v.tone, 'danger')
   assert.match(v.detail ?? '', /代金は受け取り済みにしていません/)
 })
+
+test('受取時間前に代金を受け取ったときは「支払いOK・まだ渡さない」と受取開始を出す', () => {
+  const v = ticketUseViewFromResult({ ...base, status: 'not_yet', paid_now: true, amount_yen: 100 }, time)
+  assert.equal(v.tone, 'warning')
+  assert.match(v.headline, /支払いを受け付けました/)
+  assert.match(v.headline, /まだ渡さないで/)
+  assert.match(v.detail ?? '', /12:10 から/)
+  assert.equal(v.canReceive, false)
+})
+
+test('未払いが複数あるときは件数も出す', () => {
+  const v = ticketUseViewFromResult(
+    { ...base, status: 'unpaid', payment_status: 'pending', amount_yen: 200, pending_count: 2, can_receive: true },
+    time,
+  )
+  assert.match(v.headline, /200円/)
+  assert.match(v.detail ?? '', /2件分/)
+})
