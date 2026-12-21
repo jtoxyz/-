@@ -28,6 +28,9 @@ export type AccountEventSlot = {
   is_walkin_enabled: boolean;
   remaining_reservation_slots?: number | null;
   remaining_walkin_slots?: number | null;
+  reservation_starts_at?: string | null;
+  reservation_ends_at?: string | null;
+  walkin_starts_at?: string | null;
 };
 
 export function formatAccountDate(value: string | null): string {
@@ -58,4 +61,27 @@ export function accountSlotStatus(slot: AccountEventSlot): string {
   if (slot.walkin_status === 'walkin_upcoming') return '当日券受付前';
   if (slot.reservation_status === 'full' || slot.walkin_status === 'walkin_full') return '満席';
   return '受付終了';
+}
+
+/** 枠が今選べないとき、いつから何ができるかを一言で説明する（選べる枠・説明できない枠は null） */
+export function accountSlotHint(slot: AccountEventSlot): string | null {
+  if (canReserveSlot(slot) || canGetWalkinSlot(slot)) return null;
+  if (slot.reservation_status === 'before_open' && slot.reservation_starts_at) {
+    return `予約は ${formatAccountDate(slot.reservation_starts_at)} から受け付けます`;
+  }
+  if (slot.walkin_status === 'walkin_upcoming' && slot.walkin_starts_at) {
+    const closed = slot.is_reservation_enabled && slot.reservation_status === 'closed' ? '事前予約は終了しました。' : '';
+    return `${closed}当日券は ${formatAccountDate(slot.walkin_starts_at)} から受け付けます`;
+  }
+  return null;
+}
+
+/** すべての枠が選べないとき、ページ上部に出す説明。選べる枠があれば null */
+export function noSelectableSlotMessage(slots: AccountEventSlot[]): string | null {
+  if (slots.length === 0) return null;
+  if (slots.some((slot) => canReserveSlot(slot) || canGetWalkinSlot(slot))) return null;
+  const upcoming = slots.some((slot) => slot.reservation_status === 'before_open' || slot.walkin_status === 'walkin_upcoming');
+  return upcoming
+    ? '今は予約・当日券の受付時間外のため、選べる枠がありません。各枠の受付開始日時を確認してください。'
+    : 'この企画の受付は終了しました。';
 }

@@ -13,10 +13,12 @@ import {
   type AccountEvent,
   type AccountEventSlot,
   type StudentProfile,
+  accountSlotHint,
   accountSlotStatus,
   canGetWalkinSlot,
   canReserveSlot,
   formatAccountDate,
+  noSelectableSlotMessage,
 } from '@/lib/studentAccount';
 import { type SurveyQuestion, missingRequiredAnswer, pruneHiddenAnswers, visibleQuestionIds } from '@/lib/survey';
 import { useQueryParam } from '@/hooks/useQueryParam';
@@ -117,6 +119,8 @@ export default function AccountReservationPage() {
     void load();
   }, [eventId]);
 
+  // 選べる枠が1つもないときは、券種・支払い日時・予約ボタンを出さずに理由だけ見せる
+  const closedMessage = noSelectableSlotMessage(slots);
   const selectedSlots = useMemo(() => slots.filter((slot) => selected.includes(slot.id)), [slots, selected]);
   const visitRequired = Boolean(event?.payment_required && event?.payment_visit_required);
   // 券種がある企画は、券種とアンケートを1枠ずつ選ぶため、枠は1つだけ選べる
@@ -268,19 +272,27 @@ export default function AccountReservationPage() {
 
       <div className="glass-card">
         <h2 style={{ fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}><CalendarDays size={22} aria-hidden="true" />参加する枠を選択</h2>
+        {closedMessage && (
+          <div role="status" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 14, padding: '12px 14px', borderRadius: 10, fontSize: '0.9rem', lineHeight: 1.7, fontWeight: 700, color: 'var(--color-warning)', background: 'var(--color-warning-bg)', border: '1px solid var(--color-warning-border)' }}>
+            <TriangleAlert size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 3 }} />
+            <span>{closedMessage}</span>
+          </div>
+        )}
         <div style={{ display: 'grid', gap: 10 }}>
           {slots.map((slot) => {
             const active = selected.includes(slot.id);
             const selectable = canReserveSlot(slot) || canGetWalkinSlot(slot);
+            const hint = accountSlotHint(slot);
             return (
               <button key={slot.id} type="button" onClick={() => toggle(slot)} disabled={!selectable || saving} aria-pressed={active} className="glass-card interactive" style={{ textAlign: 'left', width: '100%', padding: 15, opacity: selectable ? 1 : 0.55, borderColor: active ? 'var(--color-primary)' : 'var(--card-border)', background: active ? 'var(--color-primary-glow)' : 'var(--card-bg)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}><div><strong>{slot.label}</strong><div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>{formatAccountDate(slot.starts_at)} 〜 {formatAccountDate(slot.ends_at)}</div></div><span className={`badge ${selectable ? 'badge-success' : 'badge-secondary'}`}>{accountSlotStatus(slot)}</span></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}><div><strong>{slot.label}</strong><div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>{formatAccountDate(slot.starts_at)} 〜 {formatAccountDate(slot.ends_at)}</div>{hint && <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: 6 }}>{hint}</div>}</div><span className={`badge ${selectable ? 'badge-success' : 'badge-secondary'}`}>{accountSlotStatus(slot)}</span></div>
               </button>
             );
           })}
         </div>
         {slots.length === 0 && <p style={{ color: 'var(--text-secondary)' }}>現在選択できる開催枠はありません。</p>}
 
+        {!closedMessage && <>
         {hasOptions && (
           <div style={{ marginTop: 22 }}>
             <h2 style={{ fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}><Ticket size={22} aria-hidden="true" />券種を選択</h2>
@@ -399,6 +411,7 @@ export default function AccountReservationPage() {
           {reserveBlocker && !walkinAvailable && <p id="reserve-blocker" style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'center' }}>{reserveBlocker}</p>}
           {hasWalkinSlots && <button type="button" className="btn btn-secondary" onClick={getWalkin} disabled={!walkinAvailable || saving}>{saving ? '処理中...' : '選択した枠の当日券を取得する'}</button>}
         </div>
+        </>}
       </div>
     </div>
   );
