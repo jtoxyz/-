@@ -12,12 +12,14 @@ type Base = {
   slot_label: string | null
   use_starts_at: string | null
   use_ends_at: string | null
+  /** 受取時間外などで使用済みにできず、支払いの受領も取り消したとき（staff_receive_and_use_ticket） */
+  payment_not_taken?: boolean
 }
 
 export type StaffUseResult =
   | { status: 'not_found' }
   | { status: 'other_event'; event_id: string; event_title: string }
-  | (Base & { status: 'used_now'; used_at: string })
+  | (Base & { status: 'used_now'; used_at: string; paid_now?: boolean; amount_yen?: number | null })
   | (Base & {
       status: 'already_used'
       used_at: string | null
@@ -25,7 +27,7 @@ export type StaffUseResult =
       used_by_self: boolean
       used_by_name: string | null
     })
-  | (Base & { status: 'unpaid'; payment_status: string | null })
+  | (Base & { status: 'unpaid'; payment_status: string | null; amount_yen?: number | null; can_receive?: boolean })
   | (Base & { status: 'cancelled' | 'blocked' | 'not_ready' | 'not_yet' | 'ended' })
 
 export type TicketUseSummary = {
@@ -59,6 +61,10 @@ export type TicketUseView = {
   studentNumber: string | null
   optionLabel: string | null
   reservationId: string | null
+  /** 係がその場で代金を受け取って、そのまま受取OKにできる（未払い・支払期限内） */
+  canReceive: boolean
+  /** 受け取る（受け取った）金額。分からないときは null */
+  amountYen: number | null
 }
 
 /**
@@ -71,7 +77,7 @@ export function ticketUseViewFromResult(
   /** 日付つきの表示（例「12/3(木) 12:10」）。受取日が違う券の案内に使う。省略時は time */
   dateTime: (iso: string | null) => string = time,
 ): TicketUseView {
-  const empty = { studentName: null, studentNumber: null, optionLabel: null, reservationId: null }
+  const empty = { studentName: null, studentNumber: null, optionLabel: null, reservationId: null, canReceive: false, amountYen: null }
   switch (result.status) {
     case 'not_found':
       return { tone: 'danger', headline: 'チケットが見つかりません', detail: '予約者のチケット画面に出ている受取QRを読んでください', ...empty }
@@ -85,9 +91,24 @@ export function ticketUseViewFromResult(
     studentNumber: result.student_number,
     optionLabel: result.ticket_option_label,
     reservationId: result.reservation_id,
+    canReceive: false,
+    amountYen: null,
   }
+  const yen = (amount: number | null | undefined) => (amount == null ? '代金' : `${amount}円`)
+  // 代金を受け取らずに終わったとき（受取時間外など）は、赤の表示にその旨を足す
+  const notTaken = (detail: string | null) =>
+    result.payment_not_taken ? [detail, '代金は受け取り済みにしていません。お金を預かっていたら返してください'].filter(Boolean).join('　') : detail
   switch (result.status) {
     case 'used_now':
+      if (result.paid_now) {
+        return {
+          tone: 'success',
+          headline: '代金受領・受取OK　渡してください',
+          detail: `${yen(result.amount_yen)}を受け取り、${time(result.used_at)} に使用済みにしました`,
+          ...person,
+          amountYen: result.amount_yen ?? null,
+        }
+      }
       return { tone: 'success', headline: '受取OK　渡してください', detail: `${time(result.used_at)} に使用済みにしました`, ...person }
     case 'already_used': {
       const at = time(result.used_at) || '時刻不明'
@@ -101,6 +122,16 @@ export function ticketUseViewFromResult(
       return { tone: 'danger', headline: 'すでに使用済みです　渡さないでください', detail: `${at} に${who}`, ...person }
     }
     case 'unpaid':
+      if (result.payment_status === 'pending' && result.can_receive === true) {
+        return {
+          tone: 'warning',
+          headline: `未払いです　${yen(result.amount_yen)}を受け取ってください`,
+          detail: '代金を受け取ったら下のボタンを押してください。支払いと受取をまとめて受け付けます（まだ渡さないでください）',
+          ...person,
+          canReceive: true,
+          amountYen: result.amount_yen ?? null,
+        }
+      }
       return {
         tone: 'danger',
         headline: '支払いが済んでいません　渡さないでください',
@@ -108,31 +139,31 @@ export function ticketUseViewFromResult(
         ...person,
       }
     case 'cancelled':
-      return { tone: 'danger', headline: 'キャンセル済みです　渡さないでください', detail: '管理者に回してください', ...person }
+      return { tone: 'danger', headline: 'キャンセル済みです　渡さないでください', detail: notTaken('管理者に回してください'), ...person }
     case 'blocked':
-      return { tone: 'danger', headline: '利用停止中の利用者です　渡さないでください', detail: '管理者に回してください', ...person }
+      return { tone: 'danger', headline: '利用停止中の利用者です　渡さないでください', detail: notTaken('管理者に回してください'), ...person }
     case 'not_ready':
-      return { tone: 'warning', headline: '受取はまだ始まっていません', detail: '管理画面で受取（チケットの使用）が停止・未開始になっています', ...person }
+      return { tone: 'warning', headline: '受取はまだ始まっていません', detail: notTaken('管理画面で受取（チケットの使用）が停止・未開始になっています'), ...person }
     case 'not_yet':
       // 別の日の券（例：2日目の券を1日目に持ってきた）もここに入る。使用済みにはしていないので、その日にまた来れば受け取れる
       return {
         tone: 'danger',
         headline: 'まだ受取時間ではありません　渡さないでください',
-        detail: [
+        detail: notTaken([
           result.slot_label ? `「${result.slot_label}」の券です。` : '',
           result.use_starts_at ? `${dateTime(result.use_starts_at)} から受け取れます（使用済みにはしていません）` : '使用済みにはしていません',
-        ].join(''),
+        ].join('')),
         ...person,
       }
     case 'ended':
       return {
         tone: 'danger',
         headline: '受取時間が終わっています　渡さないでください',
-        detail: [
+        detail: notTaken([
           result.slot_label ? `「${result.slot_label}」の券です。` : '',
           result.use_ends_at ? `受取は ${dateTime(result.use_ends_at)} までです。` : '',
           '管理者に回してください',
-        ].join(''),
+        ].join('')),
         ...person,
       }
   }

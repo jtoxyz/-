@@ -10,7 +10,7 @@ import { useQueryParam } from '@/hooks/useQueryParam';
 import { formatJstDateTime } from '@/lib/jst';
 import { formatVisitSlot, visitSlotPlace } from '@/lib/paymentVisit';
 import { supabase } from '@/lib/supabase';
-import { findPaymentTarget, getPaymentConfirmModes, getTicketUseModes, staffUseTicket } from '@/lib/staffPaymentRpc';
+import { findPaymentTarget, getPaymentConfirmModes, getTicketUseModes, staffReceiveAndUseTicket } from '@/lib/staffPaymentRpc';
 import type { PaymentConfirmMode } from '@/lib/staffPaymentScan';
 import type { StaffUseResult, TicketUseConfirmMode } from '@/lib/staffTicketUse';
 
@@ -133,7 +133,7 @@ export default function StaffPage() {
   useLoadEffect(async () => {
     if (access.status !== 'ok' || !u || useHandled.current) return;
     useHandled.current = true;
-    const result = await staffUseTicket(supabase, null, u);
+    const result = await staffReceiveAndUseTicket(supabase, null, u, false);
     if (result.error !== null || !result.data) {
       setScanError(result.error ?? '受取QRを確認できませんでした。');
       return;
@@ -246,7 +246,7 @@ export default function StaffPage() {
             {activeTab === 'use' && (
               <>
                 <h2 style={{ fontSize: '1.2rem', marginBottom: 6 }}>受取受付</h2>
-                <TicketUseDesk key={event.id} client={supabase} eventId={event.id} isAdmin={access.isAdmin} initialResult={initialUse} />
+                <TicketUseDesk key={event.id} client={supabase} eventId={event.id} isAdmin={access.isAdmin} initialResult={initialUse} initialToken={initialUse ? u : null} />
               </>
             )}
             {activeTab === 'receive' && (

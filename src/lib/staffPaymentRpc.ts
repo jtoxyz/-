@@ -60,6 +60,28 @@ export async function getPaymentConfirmModes(
 export const staffUseTicket = (client: SupabaseClient, eventId: string | null, query: string) =>
   call<StaffUseResult>(client, 'staff_use_ticket', { p_event_id: eventId, p_query: query });
 
+/**
+ * 受取受付で支払いもまとめて受け付ける。receive=false は staffUseTicket と同じ（未払いなら金額付きで返す）。
+ * receive=true は未払いなら代金を受領してそのまま使用済みにする（使用済みにできなければ受領もしない）。
+ * DBにまだ関数がないときは staffUseTicket に戻す（支払いボタンは出ない）。
+ */
+export async function staffReceiveAndUseTicket(
+  client: SupabaseClient,
+  eventId: string | null,
+  query: string,
+  receive: boolean,
+): Promise<RpcResult<StaffUseResult>> {
+  const res = await call<StaffUseResult>(client, 'staff_receive_and_use_ticket', {
+    p_event_id: eventId,
+    p_query: query,
+    p_receive: receive,
+  });
+  if (res.error !== null && !receive && /staff_receive_and_use_ticket/.test(res.error)) {
+    return staffUseTicket(client, eventId, query);
+  }
+  return res;
+}
+
 export const staffUndoTicketUse = (client: SupabaseClient, reservationId: string) =>
   call<{ reservation_id: string; student_name: string | null }>(client, 'staff_undo_ticket_use', {
     p_reservation_id: reservationId,
