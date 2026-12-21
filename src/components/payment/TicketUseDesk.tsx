@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Camera, RefreshCw, ScanLine, Undo2 } from 'lucide-react';
+import { Banknote, Camera, RefreshCw, ScanLine, Undo2 } from 'lucide-react';
 import { useLoadEffect } from '@/hooks/useLoadEffect';
 import { formatJstShort, isoToJstTime } from '@/lib/jst';
-import { getTicketUseSummary, staffUndoTicketUse, staffUseTicket } from '@/lib/staffPaymentRpc';
+import { getTicketUseSummary, staffReceiveAndUseTicket, staffUndoTicketUse } from '@/lib/staffPaymentRpc';
 import { looksLikeImeInput, reservationTokenFromScan } from '@/lib/staffPaymentScan';
 import { ticketUseViewFromResult, type StaffUseResult, type TicketUseSummary, type TicketUseView } from '@/lib/staffTicketUse';
 import { DeskBand, type DeskNotice } from './PaymentDeskView';
@@ -34,12 +34,16 @@ function buzz(ok: boolean) {
 function UseResultPanel({
   view,
   undoing,
+  receiving,
   onUndo,
+  onReceive,
   onNext,
 }: {
   view: TicketUseView;
   undoing: boolean;
+  receiving: boolean;
   onUndo: (() => void) | null;
+  onReceive: (() => void) | null;
   onNext: () => void;
 }) {
   const solid = view.tone === 'success' ? '#16a34a' : view.tone === 'danger' ? '#dc2626' : null;
@@ -68,6 +72,18 @@ function UseResultPanel({
         <div style={{ marginTop: 6, fontSize: '1.2rem', fontWeight: 800 }}>券種：{view.optionLabel}</div>
       )}
       {view.detail && <div style={{ marginTop: 6, fontSize: '1rem', fontWeight: 700 }}>{view.detail}</div>}
+      {onReceive && (
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={onReceive}
+          disabled={receiving}
+          style={{ width: '100%', marginTop: 14, fontSize: '1.15rem', padding: '16px 18px', background: '#16a34a', borderColor: '#16a34a' }}
+        >
+          <Banknote size={22} aria-hidden="true" />
+          {receiving ? '受け付けています…' : `${view.amountYen == null ? '代金' : `${view.amountYen}円`}を受け取った（支払い＋受取）`}
+        </button>
+      )}
       <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
         <button type="button" className="btn btn-primary" onClick={onNext} style={{ flex: 1, minWidth: 180, fontSize: '1.05rem' }}>
           <Camera size={18} aria-hidden="true" />次の人を読む
@@ -91,19 +107,24 @@ export default function TicketUseDesk({
   eventId,
   isAdmin,
   initialResult,
+  initialToken,
 }: {
   client: SupabaseClient;
   eventId: string;
   isAdmin: boolean;
   /** /staff?u=… から開いたとき、ページ側で受け付けた結果（最初の表示に使う） */
   initialResult?: StaffUseResult | null;
+  /** initialResult を受け付けたときのQR（未払いの人の代金をそのまま受け取るのに使う） */
+  initialToken?: string | null;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   // 読み取り・取消の最中は次の入力を無視する（state だと連続入力の間に反映が間に合わない）
   const busy = useRef(false);
 
   const [query, setQuery] = useState('');
-  const [working, setWorking] = useState<'scan' | 'undo' | null>(null);
+  const [working, setWorking] = useState<'scan' | 'undo' | 'receive' | null>(null);
+  // 未払いの人の代金を受け取るときに、同じQRをもう一度送るためのトークン
+  const [lastToken, setLastToken] = useState<string | null>(() => (initialToken ? reservationTokenFromScan(initialToken) : null));
   const [view, setView] = useState<TicketUseView | null>(() => (initialResult ? ticketUseViewFromResult(initialResult, toTime, toDateTime) : null));
   const [notice, setNotice] = useState<DeskNotice | null>(null);
   const [summary, setSummary] = useState<TicketUseSummary | null>(null);
@@ -140,14 +161,20 @@ export default function TicketUseDesk({
       buzz(false);
       return;
     }
+    await send(token, false);
+  };
+
+  /** receive=true は、未払いの人から代金を受け取ったあと、支払いと受取をまとめて受け付ける */
+  const send = async (token: string, receive: boolean) => {
     busy.current = true;
-    setWorking('scan');
+    setWorking(receive ? 'receive' : 'scan');
     setNotice(null);
-    const res = await staffUseTicket(client, eventId, token);
+    setLastToken(token);
+    const res = await staffReceiveAndUseTicket(client, eventId, token, receive);
     busy.current = false;
     setWorking(null);
     if (res.error !== null || !res.data) {
-      setView(null);
+      if (!receive) setView(null);
       setNotice({ tone: 'danger', text: res.error ?? '読み取れませんでした。もう一度読んでください' });
       buzz(false);
       return;
@@ -156,6 +183,11 @@ export default function TicketUseDesk({
     setView(next);
     buzz(next.tone === 'success');
     if (res.data.status === 'used_now') void loadSummary();
+  };
+
+  const receive = () => {
+    if (busy.current || !lastToken) return;
+    void send(lastToken, true);
   };
 
   const undo = async (reservationId: string, name: string | null) => {
@@ -186,7 +218,7 @@ export default function TicketUseDesk({
   return (
     <div>
       <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: 1.7, marginBottom: 12 }}>
-        予約者のチケット画面の受取QRを読むと、その場で使用済みになります。<strong>緑の「受取OK」が出た人にだけ</strong>渡してください。予約者の画面も自動で「使用しました」に変わります。
+        予約者のチケット画面のQRを読むと、その場で使用済みになります。<strong>緑の「受取OK」が出た人にだけ</strong>渡してください。予約者の画面も自動で「使用しました」に変わります。まだ支払っていない人（当日券など）は黄色で金額が出るので、代金を受け取ってからボタンを押すと、支払いと受取をまとめて受け付けます。
       </p>
 
       <button
@@ -242,6 +274,8 @@ export default function TicketUseDesk({
         <UseResultPanel
           view={view}
           undoing={working === 'undo'}
+          receiving={working === 'receive'}
+          onReceive={view.canReceive && lastToken ? receive : null}
           onUndo={view.tone === 'success' && view.reservationId ? () => void undo(view.reservationId!, view.studentName) : null}
           onNext={() => { setView(null); setNotice(null); setCameraOpen(true); }}
         />

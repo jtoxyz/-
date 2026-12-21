@@ -81,3 +81,36 @@ test('別の日の券は赤で、券の日付と受取開始の日時を出す',
   assert.equal(e.detail, '「12/2」の券です。受取は 12/02 15:00 までです。管理者に回してください')
   assert.match(ticketUseViewFromResult({ status: 'other_event', event_id: 'e2', event_title: '別企画' }, time).detail ?? '', /別企画/)
 })
+
+test('未払い（期限内）で係が受け取れるときは黄で金額を出し、受け取りボタンを出す', () => {
+  const v = ticketUseViewFromResult({ ...base, status: 'unpaid', payment_status: 'pending', amount_yen: 100, can_receive: true }, time)
+  assert.equal(v.tone, 'warning')
+  assert.match(v.headline, /100円/)
+  assert.equal(v.canReceive, true)
+  assert.equal(v.amountYen, 100)
+})
+
+test('未払いでも受け取れない（期限切れ・旧RPC）ときはボタンを出さない', () => {
+  assert.equal(ticketUseViewFromResult({ ...base, status: 'unpaid', payment_status: 'pending' }, time).canReceive, false)
+  assert.equal(
+    ticketUseViewFromResult({ ...base, status: 'unpaid', payment_status: 'expired', amount_yen: 100, can_receive: true }, time).canReceive,
+    false,
+  )
+})
+
+test('支払いと受取を一度に受け付けたら緑で、受け取った金額を出す', () => {
+  const v = ticketUseViewFromResult(
+    { ...base, status: 'used_now', used_at: '2026-12-02T12:15:00+09:00', paid_now: true, amount_yen: 100 },
+    time,
+  )
+  assert.equal(v.tone, 'success')
+  assert.match(v.headline, /渡してください/)
+  assert.match(v.detail ?? '', /100円/)
+  assert.equal(v.canReceive, false)
+})
+
+test('受取時間外で代金を受け取らなかったときは、その旨を出す', () => {
+  const v = ticketUseViewFromResult({ ...base, status: 'not_yet', payment_not_taken: true }, time)
+  assert.equal(v.tone, 'danger')
+  assert.match(v.detail ?? '', /代金は受け取り済みにしていません/)
+})
